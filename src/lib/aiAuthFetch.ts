@@ -1,18 +1,36 @@
 import { auth } from '../firebase';
 
+export interface AuthedFetchOptions extends RequestInit {
+  /** Maximum time before aborting slow mobile requests (defaults to 30s; 45s for AI media routes). */
+  timeoutMs?: number;
+}
+
 /**
  * Authenticated fetch wrapper for PET411 backend routes (/api/pet-ai/* and /api/billing/*).
- * Attaches the signed-in user's verified Firebase ID token in the Authorization Bearer header
- * so the server can enforce the 24-hour free trial and $1.99/month Pet AI subscription.
+ * - Attaches the signed-in user's verified Firebase ID token in the Authorization Bearer header.
+ * - Fails fast with a clear message when offline instead of showing an endless spinner.
+ * - Enforces a sane request timeout on slow mobile networks so the user can always retry.
+ * - Supports VITE_API_BASE_URL when running inside an installed Capacitor Android APK.
  */
 export async function authedApiFetch(
   input: string,
-  init: RequestInit = {},
+  init: AuthedFetchOptions = {},
 ): Promise<Response> {
-  const user = auth.currentUser;
-  const headers = new Headers(init.headers);
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new Error('You are currently offline. Connect to the internet and tap Retry.');
+  }
 
-  if (!headers.has('Content-Type') && init.body) {
+  const { timeoutMs, signal: externalSignal, ...fetchInit } = init;
+  const defaultTimeout =
+    input.includes('/identify') || input.includes('/speak') || input.includes('/transcribe') || input.includes('/scan')
+      ? 45_000
+      : 30_000;
+  const effectiveTimeout = timeoutMs ?? defaultTimeout;
+
+  const user = auth.currentUser;
+  const headers = new Headers(fetchInit.headers);
+
+  if (!headers.has('Content-Type') && fetchInit.body) {
     headers.set('Content-Type', 'application/json');
   }
 
@@ -21,7 +39,8 @@ export async function authedApiFetch(
     headers.set('Authorization', `Bearer ${idToken}`);
   }
 
-  const apiBase = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim().replace(/\/+$/, '') || '';
+  const apiBase =
+    (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim().replace(/\/+$/, '') || '';
   const isCapacitorNative =
     typeof window !== 'undefined' &&
     (window.location.protocol === 'capacitor:' ||
@@ -29,8 +48,41 @@ export async function authedApiFetch(
   const resolvedUrl =
     input.startsWith('/') && apiBase && isCapacitorNative ? `${apiBase}${input}` : input;
 
-  return fetch(resolvedUrl, {
-    ...init,
-    headers,
-  });
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = window.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, effectiveTimeout);
+
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      window.clearTimeout(timer);
+      controller.abort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+
+  try {
+    return await fetch(resolvedUrl, {
+      ...fetchInit,
+      headers,
+      signal: controller.signal,
+    });
+  } catch (err) {
+    if (timedOut) {
+      throw new Error('That took too long on this connection. Please tap Retry.');
+    }
+    if (err instanceof TypeError) {
+      throw new Error('Could not reach the PET411 server. Check your internet connection and tap Retry.');
+    }
+    throw err;
+  } finally {
+    window.clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
+  }
 }

@@ -1,0 +1,24 @@
+{
+  "name": "PET411 — Multi-Species Pet Care Companion",
+  "short_name": "PET411",
+  "description": "Mobile-first multi-species pet care companion for daily care, grooming, voice Pet AI, and adult-locked medical records.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#111111",
+  "theme_color": "#111111",
+  "icons": [
+    {
+      "src": "/pet411-icon.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/pet411-logo.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

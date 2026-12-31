@@ -202,6 +202,7 @@ export function PetAiScreen({
   const [chatInput, setChatInput] = useState('');
   const [sendingChat, setSendingChat] = useState(false);
   const [chatError, setChatError] = useState('');
+  const [lastFailedQuestion, setLastFailedQuestion] = useState('');
   const [voiceReplyEnabled, setVoiceReplyEnabled] = useState<boolean>(() => {
     try {
       const saved = window.localStorage.getItem('pet411_ai_voice_reply_v1');
@@ -647,18 +648,20 @@ export function PetAiScreen({
       text: clean,
       timestamp: new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }),
     };
-    const nextHistory = [...messages, userMsg];
+    const priorMessages = messages;
+    const nextHistory = [...priorMessages, userMsg];
     setMessages(nextHistory);
     setChatInput('');
     setSendingChat(true);
     setChatError('');
+    setLastFailedQuestion('');
 
     try {
       const res = await authedApiFetch('/api/pet-ai/chat', {
         method: 'POST',
         body: JSON.stringify({
           pet: petContextPayload,
-          messages: messages.map((m) => ({ role: m.role, text: m.text })),
+          messages: priorMessages.map((m) => ({ role: m.role, text: m.text })),
           question: clean,
           voiceMode: voiceReplyEnabled,
         }),
@@ -685,6 +688,10 @@ export function PetAiScreen({
         void speakMessage(assistantMsgId, replyText);
       }
     } catch (err) {
+      // Preserve the user's request so they never lose what they typed or spoke, and allow 1-tap retry
+      setMessages(priorMessages);
+      setChatInput(clean);
+      setLastFailedQuestion(clean);
       setChatError(err instanceof Error ? err.message : 'Unable to contact PET411 AI.');
     } finally {
       setSendingChat(false);
@@ -1142,9 +1149,20 @@ export function PetAiScreen({
             </div>
 
             {planError && (
-              <p className="text-xs text-red-700 font-medium" role="alert">
-                {planError}
-              </p>
+              <div
+                className="rounded-2xl p-3 bg-red-50 border border-red-200 flex items-center justify-between gap-3"
+                role="alert"
+              >
+                <p className="text-xs text-red-800 font-semibold">{planError}</p>
+                <button
+                  type="button"
+                  disabled={loadingPlan}
+                  onClick={() => void handleGeneratePlan()}
+                  className="min-h-[40px] px-3.5 rounded-xl bg-red-700 text-white text-xs font-bold shrink-0 hover:bg-red-800 disabled:opacity-60"
+                >
+                  Retry
+                </button>
+              </div>
             )}
           </form>
 
@@ -1500,9 +1518,22 @@ export function PetAiScreen({
             </div>
 
             {idError && (
-              <p className="text-xs text-red-700 font-medium" role="alert">
-                {idError}
-              </p>
+              <div
+                className="rounded-2xl p-3 bg-red-50 border border-red-200 flex items-center justify-between gap-3"
+                role="alert"
+              >
+                <p className="text-xs text-red-800 font-semibold">{idError}</p>
+                {photoPreview && (
+                  <button
+                    type="button"
+                    disabled={identifying}
+                    onClick={() => void analyzePhotoData(photoPreview, photoMime)}
+                    className="min-h-[40px] px-3.5 rounded-xl bg-red-700 text-white text-xs font-bold shrink-0 hover:bg-red-800 disabled:opacity-60"
+                  >
+                    Retry
+                  </button>
+                )}
+              </div>
             )}
           </section>
 
@@ -1695,9 +1726,22 @@ export function PetAiScreen({
           </div>
 
           {videoError && (
-            <div className="rounded-2xl p-4 bg-red-50 border border-red-200 text-xs text-red-800 flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              {videoError}
+            <div
+              className="rounded-2xl p-3.5 bg-red-50 border border-red-200 text-xs text-red-800 flex items-center justify-between gap-3"
+              role="alert"
+            >
+              <span className="inline-flex items-center gap-2 font-semibold">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                {videoError}
+              </span>
+              <button
+                type="button"
+                disabled={loadingVideos}
+                onClick={() => void fetchVideosForPet(videoTopic)}
+                className="min-h-[40px] px-3.5 rounded-xl bg-red-700 text-white text-xs font-bold shrink-0 hover:bg-red-800 disabled:opacity-60"
+              >
+                Retry
+              </button>
             </div>
           )}
 
@@ -2100,9 +2144,22 @@ export function PetAiScreen({
             )}
 
             {chatError && (
-              <p className="text-xs text-red-700 font-medium" role="alert">
-                {chatError}
-              </p>
+              <div
+                className="rounded-2xl p-3 bg-red-50 border border-red-200 flex items-center justify-between gap-3"
+                role="alert"
+              >
+                <p className="text-xs text-red-800 font-semibold">{chatError}</p>
+                {lastFailedQuestion && (
+                  <button
+                    type="button"
+                    disabled={sendingChat}
+                    onClick={() => void sendQuestion(lastFailedQuestion)}
+                    className="min-h-[40px] px-3.5 rounded-xl bg-red-700 text-white text-xs font-bold shrink-0 hover:bg-red-800 disabled:opacity-60"
+                  >
+                    Retry
+                  </button>
+                )}
+              </div>
             )}
           </div>
 

@@ -60,6 +60,8 @@ export function GroomingScreen({
   const [remindersEnabled, setRemindersEnabled] = useState(true);
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState('');
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   const speciesTheme = getSpeciesTheme(pet.species);
 
@@ -92,6 +94,8 @@ export function GroomingScreen({
     setNextDueDate(addDaysToIso(getTodayIso(), preset ? Math.min(3, preset.intervalDays) : 0));
     setRemindersEnabled(true);
     setNotes(preset?.notes ?? '');
+    setFormError('');
+    setConfirmDelete(false);
     setSheetOpen(true);
   };
 
@@ -103,20 +107,32 @@ export function GroomingScreen({
     setNextDueDate(task.nextDueDate);
     setRemindersEnabled(task.remindersEnabled);
     setNotes(task.notes);
+    setFormError('');
+    setConfirmDelete(false);
     setSheetOpen(true);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim()) return;
+    if (saving) return;
+    if (!title.trim()) {
+      setFormError('Please enter a name for this care task (for example, Bath or Nail Trim).');
+      return;
+    }
+    const parsedInterval = Number(intervalDays);
+    if (!Number.isFinite(parsedInterval) || parsedInterval < 1 || parsedInterval > 365) {
+      setFormError('Repeat interval must be between 1 and 365 days.');
+      return;
+    }
     setSaving(true);
+    setFormError('');
     try {
       await onSaveTask(
         {
           petId: pet.id,
           title: title.trim(),
           category,
-          intervalDays: Math.max(1, Math.min(365, Number(intervalDays) || 7)),
+          intervalDays: Math.round(parsedInterval),
           nextDueDate: nextDueDate || getTodayIso(),
           remindersEnabled,
           notes: notes.trim(),
@@ -124,6 +140,12 @@ export function GroomingScreen({
         editingTask?.id,
       );
       setSheetOpen(false);
+    } catch (err) {
+      setFormError(
+        err instanceof Error
+          ? err.message
+          : 'Could not save this task right now. Your details are still here—please try again.',
+      );
     } finally {
       setSaving(false);
     }
@@ -364,22 +386,38 @@ export function GroomingScreen({
         footer={
           <div className="flex items-center justify-between gap-3">
             {editingTask ? (
-              <button
-                type="button"
-                onClick={async () => {
-                  await onDeleteTask(editingTask.id);
-                  setSheetOpen(false);
-                }}
-                className="min-h-[48px] px-4 rounded-xl border border-red-200 text-red-700 text-sm font-semibold inline-flex items-center gap-1.5 hover:bg-red-50"
-              >
-                <Trash2 className="w-4 h-4" />
-                Delete
-              </button>
+              confirmDelete ? (
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={async () => {
+                    setSaving(true);
+                    try {
+                      await onDeleteTask(editingTask.id);
+                      setSheetOpen(false);
+                    } finally {
+                      setSaving(false);
+                    }
+                  }}
+                  className="min-h-[48px] px-4 rounded-xl bg-red-600 text-white text-sm font-bold inline-flex items-center gap-1.5 hover:bg-red-700 disabled:opacity-60"
+                >
+                  Confirm Delete
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(true)}
+                  className="min-h-[48px] px-4 rounded-xl border border-red-400/45 text-red-300 text-sm font-semibold inline-flex items-center gap-1.5 hover:bg-red-500/15"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  Delete
+                </button>
+              )
             ) : (
               <button
                 type="button"
                 onClick={() => setSheetOpen(false)}
-                className="min-h-[48px] px-4 rounded-xl border border-black/15 text-sm font-medium text-[var(--species-muted)]"
+                className="min-h-[48px] px-4 rounded-xl border border-white/20 text-sm font-semibold text-white/80 hover:bg-white/10"
               >
                 Cancel
               </button>
@@ -388,15 +426,14 @@ export function GroomingScreen({
               type="submit"
               form="grooming-form"
               disabled={saving}
-              className="flex-1 min-h-[48px] px-5 rounded-xl text-white font-semibold text-sm disabled:opacity-60"
-              style={{ backgroundColor: 'var(--species-accent)' }}
+              className="flex-1 min-h-[48px] px-5 rounded-xl bg-[#FACC15] text-[#111111] font-extrabold text-sm disabled:opacity-60"
             >
               {saving ? 'Saving...' : 'Save Care Task'}
             </button>
           </div>
         }
       >
-        <form id="grooming-form" onSubmit={handleSubmit} className="space-y-4">
+        <form id="grooming-form" onSubmit={handleSubmit} className="space-y-4" noValidate>
           <div className="space-y-1.5">
             <label htmlFor="groom-title" className="block text-xs font-semibold text-[var(--species-muted)]">
               Task Name *
@@ -407,11 +444,19 @@ export function GroomingScreen({
               required
               maxLength={FIELD_LIMITS.groomingTitle}
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
+              onChange={(e) => {
+                setTitle(e.target.value);
+                if (formError) setFormError('');
+              }}
               placeholder="e.g., Nail Trim, 25% Tank Water Change, Cage Clean"
-              className="w-full min-h-[46px] px-3.5 rounded-xl border border-black/15 text-sm"
+              className="w-full min-h-[48px] px-3.5 rounded-xl border border-black/15 text-sm"
             />
           </div>
+          {formError && (
+            <p className="text-xs font-semibold text-red-300" role="alert">
+              {formError}
+            </p>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div className="space-y-1.5">

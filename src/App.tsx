@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Calendar,
   Home,
@@ -12,21 +12,42 @@ import {
   Sparkles,
   Stethoscope,
   UserCircle2,
+  WifiOff,
   X,
 } from 'lucide-react';
-import { AccountSettingsSheet } from './components/AccountSettingsSheet';
 import { AdultGateModal, AdultLockedPanel } from './components/AdultGateModal';
 import { AuthGate } from './components/AuthGate';
-import { FunnyVideosScreen } from './components/FunnyVideosScreen';
-import { GroomingScreen } from './components/GroomingScreen';
+import { closeTopmostBottomSheet } from './components/BottomSheet';
 import { HomeScreen } from './components/HomeScreen';
-import { MedsScreen } from './components/MedsScreen';
-import { PaymentCoachSheet } from './components/PaymentCoachSheet';
 import { Pet411Logo } from './components/Pet411Logo';
-import { PetAiScreen, type PetAiSubTab } from './components/PetAiScreen';
+import type { PetAiSubTab } from './components/PetAiScreen';
 import { PetProfileSheet, type PetProfilePrefill } from './components/PetProfileSheet';
 import { PetAvatar, SpeciesEmblem } from './components/SpeciesEmblem';
-import { VetRecordsScreen } from './components/VetRecordsScreen';
+
+// Lazy-load secondary screens & sheets so the Today screen paints immediately on mobile
+const GroomingScreen = lazy(() =>
+  import('./components/GroomingScreen').then((m) => ({ default: m.GroomingScreen })),
+);
+const FunnyVideosScreen = lazy(() =>
+  import('./components/FunnyVideosScreen').then((m) => ({ default: m.FunnyVideosScreen })),
+);
+const PetAiScreen = lazy(() =>
+  import('./components/PetAiScreen').then((m) => ({ default: m.PetAiScreen })),
+);
+const MedsScreen = lazy(() =>
+  import('./components/MedsScreen').then((m) => ({ default: m.MedsScreen })),
+);
+const VetRecordsScreen = lazy(() =>
+  import('./components/VetRecordsScreen').then((m) => ({ default: m.VetRecordsScreen })),
+);
+const AccountSettingsSheet = lazy(() =>
+  import('./components/AccountSettingsSheet').then((m) => ({ default: m.AccountSettingsSheet })),
+);
+const PaymentCoachSheet = lazy(() =>
+  import('./components/PaymentCoachSheet').then((m) => ({ default: m.PaymentCoachSheet })),
+);
+import { useAndroidBackNavigation } from './hooks/useAndroidBackNavigation';
+import { useNetworkStatus } from './hooks/useNetworkStatus';
 import { usePet411Data } from './hooks/usePet411Data';
 import { usePetAiSubscription } from './hooks/usePetAiSubscription';
 import { hasAdultPin } from './lib/adultLock';
@@ -39,22 +60,21 @@ import {
 } from './lib/speciesThemes';
 import type { AppTab, Pet, PetPhotoIdentification } from './types/pet411';
 
-interface NavTabItem {
-  id: AppTab;
+// 5 focused top-level destinations (optimal 48dp+ thumb targets on mobile; Medical groups Medicines & Vet Records)
+interface MobileNavItem {
+  id: 'home' | 'grooming' | 'funny' | 'ai' | 'medical';
   label: string;
   mobileLabel: string;
   icon: React.ComponentType<{ className?: string }>;
   adultOnly?: boolean;
 }
 
-// Kid-safe care & funny video tabs first, Pet AI, and Adult-only medical tabs clearly marked
-const NAV_TABS: NavTabItem[] = [
+const PRIMARY_NAV_TABS: MobileNavItem[] = [
   { id: 'home', label: 'Today', mobileLabel: 'Today', icon: Home },
   { id: 'grooming', label: 'Care', mobileLabel: 'Care', icon: Scissors },
   { id: 'funny', label: 'Funny Videos', mobileLabel: 'Funny', icon: Smile },
   { id: 'ai', label: 'Pet AI', mobileLabel: 'Pet AI', icon: Sparkles },
-  { id: 'meds', label: 'Medicines', mobileLabel: 'Meds', icon: Pill, adultOnly: true },
-  { id: 'vet', label: 'Vet & Medical', mobileLabel: 'Vet', icon: Stethoscope, adultOnly: true },
+  { id: 'medical', label: 'Medical', mobileLabel: 'Medical', icon: Stethoscope, adultOnly: true },
 ];
 
 const AUTO_LOCK_MS = 10 * 60 * 1000; // Re-lock Adult Mode after 10 minutes of inactivity
@@ -62,18 +82,26 @@ const AUTO_LOCK_MS = 10 * 60 * 1000; // Re-lock Adult Mode after 10 minutes of i
 export default function App() {
   const data = usePet411Data();
   const petAiSub = usePetAiSubscription(data.user?.uid ?? null);
+  const isOnline = useNetworkStatus();
   const [activeTab, setActiveTab] = useState<AppTab>('home');
+  const [lastMedicalTab, setLastMedicalTab] = useState<'meds' | 'vet'>('meds');
   const [aiSubTab, setAiSubTab] = useState<PetAiSubTab>('chat');
   const [petSheetOpen, setPetSheetOpen] = useState(false);
   const [editingPet, setEditingPet] = useState<Pet | null>(null);
   const [petPrefill, setPetPrefill] = useState<PetProfilePrefill | null>(null);
   const [accountSheetOpen, setAccountSheetOpen] = useState(false);
   const [paymentCoachOpen, setPaymentCoachOpen] = useState(false);
+  const [exitToastVisible, setExitToastVisible] = useState(false);
 
-  // Pet Search state (instant search across saved pets + species/breed finder)
+  // Per-tab scroll position memory so navigating back restores exactly where the user was
+  const scrollPositionsRef = useRef<Partial<Record<AppTab, number>>>({});
+
+  // Pet Search state (collapsed to a compact 48px icon on mobile to save screen space above the fold)
   const [petSearchQuery, setPetSearchQuery] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const searchBoxRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   // Adult Medical Lock state (strictly in-memory so every launch starts safely locked for kids)
   const [adultUnlocked, setAdultUnlocked] = useState(false);
@@ -175,8 +203,20 @@ export default function App() {
     setAdultModalOpen(true);
   };
 
+  const switchTabPreservingScroll = (nextTab: AppTab) => {
+    scrollPositionsRef.current[activeTab] = window.scrollY;
+    if (nextTab === 'meds' || nextTab === 'vet') {
+      setLastMedicalTab(nextTab);
+    }
+    setActiveTab(nextTab);
+    requestAnimationFrame(() => {
+      const savedY = scrollPositionsRef.current[nextTab] ?? 0;
+      window.scrollTo({ top: savedY, behavior: 'auto' });
+    });
+  };
+
   const handleSelectTab = (tab: AppTab) => {
-    setActiveTab(tab);
+    switchTabPreservingScroll(tab);
     if ((tab === 'meds' || tab === 'vet') && !adultUnlocked) {
       requestAdultUnlock(
         tab === 'meds'
@@ -185,6 +225,14 @@ export default function App() {
         tab,
       );
     }
+  };
+
+  const handleSelectPrimaryNav = (navId: MobileNavItem['id']) => {
+    if (navId === 'medical') {
+      handleSelectTab(lastMedicalTab);
+      return;
+    }
+    handleSelectTab(navId);
   };
 
   const handleManageAdultPin = () => {
@@ -201,9 +249,38 @@ export default function App() {
   const handleLockAdultMode = () => {
     setAdultUnlocked(false);
     if (activeTab === 'meds' || activeTab === 'vet') {
-      setActiveTab('home');
+      switchTabPreservingScroll('home');
     }
   };
+
+  // Android Hardware / Gesture Back Coordination:
+  // Closes topmost dialog/sheet -> mobile search -> secondary tab -> warns before exiting from Today
+  useAndroidBackNavigation({
+    onHandleBack: () => {
+      if (adultModalOpen) {
+        setAdultModalOpen(false);
+        return true;
+      }
+      if (closeTopmostBottomSheet()) {
+        return true;
+      }
+      if (mobileSearchOpen || searchFocused) {
+        setMobileSearchOpen(false);
+        setSearchFocused(false);
+        setPetSearchQuery('');
+        return true;
+      }
+      if (activeTab !== 'home') {
+        switchTabPreservingScroll('home');
+        return true;
+      }
+      return false;
+    },
+    onRequestExitPrompt: () => {
+      setExitToastVisible(true);
+      window.setTimeout(() => setExitToastVisible(false), 2400);
+    },
+  });
 
   const openAddPet = (prefill?: PetProfilePrefill) => {
     setEditingPet(null);
@@ -220,7 +297,7 @@ export default function App() {
 
   const openAiSection = (section: PetAiSubTab) => {
     setAiSubTab(section);
-    setActiveTab('ai');
+    switchTabPreservingScroll('ai');
   };
 
   const handleSearchEnter = (e: React.FormEvent) => {
@@ -305,29 +382,41 @@ export default function App() {
         color: 'var(--species-ink)',
       }}
     >
+      {/* Skip link for screen-reader and keyboard users */}
+      <a
+        href="#pet411-main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:px-4 focus:py-2.5 focus:rounded-xl focus:bg-[#FACC15] focus:text-[#111111] focus:font-extrabold focus:text-sm"
+      >
+        Skip to main content
+      </a>
+
       {/* Sleek Jet Black Sticky Top Bar with Yellow Accent & Custom PET411 Logo */}
       <header className="sticky top-0 z-30 bg-[#111111] border-b-2 border-[#FACC15] pt-safe px-safe">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-15 lg:h-16 landscape-compact-header flex items-center justify-between gap-4 lg:gap-8">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-14 lg:h-16 landscape-compact-header flex items-center justify-between gap-4 lg:gap-8">
           {/* Zone 1: Custom Yellow & Black PET411 Logo */}
           <button
             type="button"
-            onClick={() => setActiveTab('home')}
+            onClick={() => switchTabPreservingScroll('home')}
             aria-label="PET411 Home"
             className="min-h-[44px] inline-flex items-center shrink-0"
           >
             <Pet411Logo variant="dark" size="sm" />
           </button>
 
-          {/* Zone 2: Desktop Single-Line Navigation Links */}
-          <nav className="hidden lg:flex items-center gap-7 text-sm font-semibold">
-            {NAV_TABS.map((tab) => {
-              const active = activeTab === tab.id;
+          {/* Zone 2: Desktop Single-Line Navigation Links (5 clean destinations) */}
+          <nav aria-label="Primary navigation" className="hidden lg:flex items-center gap-7 text-sm font-semibold">
+            {PRIMARY_NAV_TABS.map((tab) => {
+              const active =
+                tab.id === 'medical'
+                  ? activeTab === 'meds' || activeTab === 'vet'
+                  : activeTab === tab.id;
               const locked = Boolean(tab.adultOnly && !adultUnlocked);
               return (
                 <button
                   key={tab.id}
                   type="button"
-                  onClick={() => handleSelectTab(tab.id)}
+                  aria-current={active ? 'page' : undefined}
+                  onClick={() => handleSelectPrimaryNav(tab.id)}
                   className={`min-h-[44px] whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors border-b-2 ${
                     active
                       ? 'text-[#FACC15] border-[#FACC15]'
@@ -385,17 +474,35 @@ export default function App() {
         </div>
       </header>
 
-      {/* Pet Search Bar + Picture-First Multi-Pet Switcher (Auto-Adapts Wallpaper, Tiles & Widget!) */}
+      {/* Offline Connectivity Banner (only displayed when offline) */}
+      {!isOnline && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="bg-amber-950 text-[#FEF08A] border-b border-[#FACC15]/40 px-4 py-2 text-xs font-semibold flex items-center justify-center gap-2 text-center"
+        >
+          <WifiOff className="w-4 h-4 shrink-0 text-[#FACC15]" aria-hidden="true" />
+          <span>
+            You&apos;re offline — saved pets and care lists still work. Pet AI and videos need internet.
+          </span>
+        </div>
+      )}
+
+      {/* Compact Picture-First Multi-Pet Switcher + Expandable Mobile Pet Search */}
       <div
         className="border-b border-black/12 backdrop-blur-md theme-surface"
         style={{ backgroundColor: activeWallpaper.switcherBarBg }}
       >
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex flex-col md:flex-row md:items-center gap-3">
-          {/* Interactive Pet Search Box */}
-          <div ref={searchBoxRef} className="relative w-full md:w-72 shrink-0">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2.5 flex flex-col md:flex-row md:items-center gap-2.5">
+          {/* Interactive Pet Search Box (Always visible on desktop; expands on tap on mobile to save screen space) */}
+          <div
+            ref={searchBoxRef}
+            className={`relative w-full md:w-72 shrink-0 ${mobileSearchOpen ? 'block' : 'hidden md:block'}`}
+          >
             <form onSubmit={handleSearchEnter} className="relative">
               <Search className="w-4 h-4 text-[#111111]/60 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
+                ref={searchInputRef}
                 type="text"
                 value={petSearchQuery}
                 onFocus={() => setSearchFocused(true)}
@@ -405,14 +512,21 @@ export default function App() {
                 }}
                 placeholder="Search pets or breeds..."
                 aria-label="Search your pets or find a pet breed to add"
-                className="w-full min-h-[48px] pl-10 pr-9 rounded-2xl bg-white border-2 border-[#111111]/15 focus:border-[#111111] text-sm font-medium text-[#111111] placeholder:text-[#52524B] focus:outline-none transition-colors"
+                className="w-full min-h-[48px] pl-10 pr-11 rounded-2xl bg-white border-2 border-[#111111]/15 focus:border-[#111111] text-sm font-medium text-[#111111] placeholder:text-[#52524B] focus:outline-none transition-colors"
               />
-              {petSearchQuery && (
+              {(petSearchQuery || mobileSearchOpen) && (
                 <button
                   type="button"
-                  onClick={() => setPetSearchQuery('')}
-                  aria-label="Clear pet search"
-                  className="absolute right-2 top-1/2 -translate-y-1/2 min-h-[34px] min-w-[34px] rounded-lg flex items-center justify-center text-[#52524B] hover:text-[#111111]"
+                  onClick={() => {
+                    if (petSearchQuery) {
+                      setPetSearchQuery('');
+                    } else {
+                      setMobileSearchOpen(false);
+                      setSearchFocused(false);
+                    }
+                  }}
+                  aria-label={petSearchQuery ? 'Clear pet search' : 'Close pet search'}
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center text-[#52524B] hover:text-[#111111]"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -499,18 +613,39 @@ export default function App() {
           </div>
 
           {/* Picture-First Horizontal Pet Switcher */}
-          <div className="flex-1 flex items-center gap-2.5 overflow-x-auto no-scrollbar">
+          <div className="flex-1 flex items-center gap-2 overflow-x-auto no-scrollbar">
+            {/* Compact 48px Mobile Search Toggle */}
+            <button
+              type="button"
+              onClick={() => {
+                setMobileSearchOpen((prev) => {
+                  const next = !prev;
+                  if (next) {
+                    requestAnimationFrame(() => searchInputRef.current?.focus());
+                  }
+                  return next;
+                });
+              }}
+              aria-label={mobileSearchOpen ? 'Close pet search' : 'Search pets or breeds'}
+              aria-expanded={mobileSearchOpen}
+              className="md:hidden min-h-[50px] min-w-[50px] rounded-2xl bg-white border-2 border-[#111111]/16 text-[#111111] inline-flex items-center justify-center shrink-0 hover:border-[#111111] transition-colors"
+            >
+              <Search className="w-4 h-4" />
+            </button>
+
             {matchingSavedPets.map((pet) => {
               const selected = pet.id === data.activePet?.id;
               return (
                 <button
                   key={pet.id}
                   type="button"
+                  aria-pressed={selected}
                   onClick={() => {
                     void data.selectActivePet(pet.id);
                     if (petSearchQuery) setPetSearchQuery('');
+                    setMobileSearchOpen(false);
                   }}
-                  className="min-h-[54px] pl-2 pr-4 py-1.5 rounded-2xl border-2 inline-flex items-center gap-3 shrink-0 transition-all active:scale-[0.98]"
+                  className="min-h-[50px] pl-2 pr-3.5 py-1.5 rounded-2xl border-2 inline-flex items-center gap-2.5 shrink-0 transition-all active:scale-[0.98]"
                   style={{
                     backgroundColor: selected ? '#111111' : '#FFFFFF',
                     color: selected ? '#FFFFFF' : '#111111',
@@ -540,17 +675,20 @@ export default function App() {
             <button
               type="button"
               onClick={() => openAddPet()}
-              className="min-h-[54px] px-4 rounded-2xl bg-[#FACC15] border-2 border-[#111111] text-xs font-extrabold text-[#111111] inline-flex items-center gap-1.5 shrink-0 hover:bg-[#FDE047] transition-colors whitespace-nowrap"
+              className="min-h-[50px] px-4 rounded-2xl bg-[#FACC15] border-2 border-[#111111] text-xs font-extrabold text-[#111111] inline-flex items-center gap-1.5 shrink-0 hover:bg-[#FDE047] transition-colors whitespace-nowrap"
             >
               <Plus className="w-4 h-4" />
-              Add a Pet
+              Add Pet
             </button>
           </div>
         </div>
       </div>
 
       {/* Main Content Area */}
-      <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 px-safe py-5 sm:py-6 pb-28 lg:pb-12">
+      <main
+        id="pet411-main-content"
+        className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 px-safe py-5 sm:py-6 pb-28 lg:pb-12"
+      >
         {data.loadingData && data.pets.length === 0 ? (
           <div className="py-16 text-center text-sm font-medium text-[#52524B]">
             Syncing your PET411 cloud records...
@@ -615,156 +753,206 @@ export default function App() {
               />
             )}
 
-            {activeTab === 'grooming' && (
-              <GroomingScreen
-                pet={data.activePet}
-                tasks={data.groomingTasks}
-                logs={data.groomingLogs}
-                onSaveTask={data.saveGroomingTask}
-                onCompleteTask={data.completeGroomingTask}
-                onDeleteTask={data.deleteGroomingTask}
-              />
-            )}
-
-            {activeTab === 'funny' && <FunnyVideosScreen pet={data.activePet} />}
-
-            {activeTab === 'ai' && (
-              <PetAiScreen
-                pet={adultUnlocked ? data.activePet : { ...data.activePet, notes: '' }}
-                medications={adultUnlocked ? data.medications : []}
-                groomingTasks={data.groomingTasks}
-                initialSubTab={aiSubTab}
-                billing={petAiSub.billing}
-                billingLoading={petAiSub.loading}
-                activatingPayment={petAiSub.activating}
-                checkoutOpened={petAiSub.checkoutOpened}
-                liveRemainingMs={petAiSub.liveRemainingMs}
-                startingCheckout={petAiSub.startingCheckout}
-                checkoutUrl={petAiSub.checkoutUrl}
-                portalUrl={petAiSub.portalUrl}
-                billingError={petAiSub.billingError}
-                billingNotice={petAiSub.billingNotice}
-                onMarkCheckoutOpened={petAiSub.markCheckoutOpened}
-                onConfirmPaymentCompleted={petAiSub.confirmPaymentCompleted}
-                onStartCheckout={petAiSub.startCheckout}
-                onRefreshBilling={petAiSub.refreshStatus}
-                onOpenBillingPortal={petAiSub.openBillingPortal}
-                onOpenPaymentCoach={() => setPaymentCoachOpen(true)}
-                onApplyPhotoBaseline={(_, id) => handleApplyPhotoBaseline(data.activePet!, id)}
-              />
-            )}
-
-            {activeTab === 'meds' &&
-              (adultUnlocked ? (
-                <div className="space-y-4">
-                  <div className="rounded-2xl px-4 py-2.5 bg-[#111111] text-white flex items-center justify-between gap-3">
-                    <span className="text-xs font-bold inline-flex items-center gap-2">
-                      <ShieldCheck className="w-4 h-4 shrink-0 text-[#FACC15]" />
-                      Adult Mode Active · Medicine schedules unlocked
-                    </span>
-                    <button
-                      type="button"
-                      onClick={handleLockAdultMode}
-                      className="min-h-[38px] px-3 rounded-xl bg-[#FACC15] text-[#111111] text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap"
-                    >
-                      <Lock className="w-3.5 h-3.5" />
-                      Lock Now
-                    </button>
-                  </div>
-                  <MedsScreen
-                    pet={data.activePet}
-                    medications={data.medications}
-                    doseLogs={data.doseLogs}
-                    vetContacts={data.vetContacts}
-                    onSaveMedication={data.saveMedication}
-                    onDeleteMedication={data.deleteMedication}
-                    onMarkDoseGiven={data.markDoseGiven}
-                    onDeleteDoseLog={data.deleteDoseLog}
-                    onToggleReminder={data.toggleMedicationReminder}
-                    onSaveRecord={data.saveMedicalRecord}
-                    onSaveAppointment={data.saveVetAppointment}
-                    onSaveContact={data.saveVetContact}
-                  />
+            <Suspense
+              fallback={
+                <div className="bg-white rounded-3xl p-8 border border-black/10 text-center text-sm font-semibold text-black/65">
+                  Loading section…
                 </div>
-              ) : (
-                <AdultLockedPanel
-                  areaName="Medicines Are Adult-Only"
-                  description={`Prescriptions, dosages, and medicine schedules for ${data.activePet.name} can only be opened with the Adult PIN.`}
-                  hasPin={pinConfigured}
-                  onUnlockClick={() =>
-                    requestAdultUnlock('Enter your Adult PIN to view or log pet medicines.', 'meds')
-                  }
-                  onBackHome={() => setActiveTab('home')}
+              }
+            >
+              {activeTab === 'grooming' && (
+                <GroomingScreen
+                  pet={data.activePet}
+                  tasks={data.groomingTasks}
+                  logs={data.groomingLogs}
+                  onSaveTask={data.saveGroomingTask}
+                  onCompleteTask={data.completeGroomingTask}
+                  onDeleteTask={data.deleteGroomingTask}
                 />
-              ))}
+              )}
 
-            {activeTab === 'vet' &&
-              (adultUnlocked ? (
-                <div className="space-y-4">
-                  <div className="rounded-2xl px-4 py-2.5 bg-[#111111] text-white flex items-center justify-between gap-3">
-                    <span className="text-xs font-bold inline-flex items-center gap-2">
-                      <ShieldCheck className="w-4 h-4 shrink-0 text-[#FACC15]" />
-                      Adult Mode Active · Vet &amp; medical vault unlocked
-                    </span>
-                    <button
-                      type="button"
-                      onClick={handleLockAdultMode}
-                      className="min-h-[38px] px-3 rounded-xl bg-[#FACC15] text-[#111111] text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap"
-                    >
-                      <Lock className="w-3.5 h-3.5" />
-                      Lock Now
-                    </button>
-                  </div>
-                  <VetRecordsScreen
-                    pet={data.activePet}
-                    appointments={data.vetAppointments}
-                    contacts={data.vetContacts}
-                    records={data.medicalRecords}
-                    onSaveMedication={data.saveMedication}
-                    onSaveAppointment={data.saveVetAppointment}
-                    onUpdateAppointmentStatus={data.updateAppointmentStatus}
-                    onDeleteAppointment={data.deleteVetAppointment}
-                    onSaveContact={data.saveVetContact}
-                    onDeleteContact={data.deleteVetContact}
-                    onSaveRecord={data.saveMedicalRecord}
-                    onDeleteRecord={data.deleteMedicalRecord}
-                  />
-                </div>
-              ) : (
-                <AdultLockedPanel
-                  areaName="Vet & Medical Vault Is Adult-Only"
-                  description={`Vaccination records, lab results, medical PDFs, and vet appointments for ${data.activePet.name} can only be opened with the Adult PIN.`}
-                  hasPin={pinConfigured}
-                  onUnlockClick={() =>
-                    requestAdultUnlock('Enter your Adult PIN to view vet visits and medical records.', 'vet')
-                  }
-                  onBackHome={() => setActiveTab('home')}
+              {activeTab === 'funny' && <FunnyVideosScreen pet={data.activePet} />}
+
+              {activeTab === 'ai' && (
+                <PetAiScreen
+                  pet={adultUnlocked ? data.activePet : { ...data.activePet, notes: '' }}
+                  medications={adultUnlocked ? data.medications : []}
+                  groomingTasks={data.groomingTasks}
+                  initialSubTab={aiSubTab}
+                  billing={petAiSub.billing}
+                  billingLoading={petAiSub.loading}
+                  activatingPayment={petAiSub.activating}
+                  checkoutOpened={petAiSub.checkoutOpened}
+                  liveRemainingMs={petAiSub.liveRemainingMs}
+                  startingCheckout={petAiSub.startingCheckout}
+                  checkoutUrl={petAiSub.checkoutUrl}
+                  portalUrl={petAiSub.portalUrl}
+                  billingError={petAiSub.billingError}
+                  billingNotice={petAiSub.billingNotice}
+                  onMarkCheckoutOpened={petAiSub.markCheckoutOpened}
+                  onConfirmPaymentCompleted={petAiSub.confirmPaymentCompleted}
+                  onStartCheckout={petAiSub.startCheckout}
+                  onRefreshBilling={petAiSub.refreshStatus}
+                  onOpenBillingPortal={petAiSub.openBillingPortal}
+                  onOpenPaymentCoach={() => setPaymentCoachOpen(true)}
+                  onApplyPhotoBaseline={(_, id) => handleApplyPhotoBaseline(data.activePet!, id)}
                 />
-              ))}
+              )}
+
+              {(activeTab === 'meds' || activeTab === 'vet') &&
+                (adultUnlocked ? (
+                  <div className="space-y-4">
+                    {/* Adult Mode Bar + 1-Tap Medicines / Vet & Records Switcher */}
+                    <div className="rounded-2xl p-3 bg-[#111111] text-white space-y-2.5">
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="text-xs font-bold inline-flex items-center gap-2">
+                          <ShieldCheck className="w-4 h-4 shrink-0 text-[#FACC15]" />
+                          Adult Medical Area Unlocked
+                        </span>
+                        <button
+                          type="button"
+                          onClick={handleLockAdultMode}
+                          className="min-h-[40px] px-3.5 rounded-xl bg-[#FACC15] text-[#111111] text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap"
+                        >
+                          <Lock className="w-3.5 h-3.5" />
+                          Lock Now
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2" role="tablist" aria-label="Medical sections">
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={activeTab === 'meds'}
+                          onClick={() => switchTabPreservingScroll('meds')}
+                          className={`min-h-[46px] px-3 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-2 transition-colors ${
+                            activeTab === 'meds'
+                              ? 'bg-[#FACC15] text-[#111111]'
+                              : 'bg-white/10 text-white/85 hover:bg-white/16'
+                          }`}
+                        >
+                          <Pill className="w-4 h-4" />
+                          Medicines
+                        </button>
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={activeTab === 'vet'}
+                          onClick={() => switchTabPreservingScroll('vet')}
+                          className={`min-h-[46px] px-3 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-2 transition-colors ${
+                            activeTab === 'vet'
+                              ? 'bg-[#FACC15] text-[#111111]'
+                              : 'bg-white/10 text-white/85 hover:bg-white/16'
+                          }`}
+                        >
+                          <Stethoscope className="w-4 h-4" />
+                          Vet &amp; Records
+                        </button>
+                      </div>
+                    </div>
+
+                    {activeTab === 'meds' ? (
+                      <MedsScreen
+                        pet={data.activePet}
+                        medications={data.medications}
+                        doseLogs={data.doseLogs}
+                        vetContacts={data.vetContacts}
+                        onSaveMedication={data.saveMedication}
+                        onDeleteMedication={data.deleteMedication}
+                        onMarkDoseGiven={data.markDoseGiven}
+                        onDeleteDoseLog={data.deleteDoseLog}
+                        onToggleReminder={data.toggleMedicationReminder}
+                        onSaveRecord={data.saveMedicalRecord}
+                        onSaveAppointment={data.saveVetAppointment}
+                        onSaveContact={data.saveVetContact}
+                      />
+                    ) : (
+                      <VetRecordsScreen
+                        pet={data.activePet}
+                        appointments={data.vetAppointments}
+                        contacts={data.vetContacts}
+                        records={data.medicalRecords}
+                        onSaveMedication={data.saveMedication}
+                        onSaveAppointment={data.saveVetAppointment}
+                        onUpdateAppointmentStatus={data.updateAppointmentStatus}
+                        onDeleteAppointment={data.deleteVetAppointment}
+                        onSaveContact={data.saveVetContact}
+                        onDeleteContact={data.deleteVetContact}
+                        onSaveRecord={data.saveMedicalRecord}
+                        onDeleteRecord={data.deleteMedicalRecord}
+                      />
+                    )}
+                  </div>
+                ) : (
+                  <AdultLockedPanel
+                    areaName={
+                      activeTab === 'meds'
+                        ? 'Medicines Are Adult-Only'
+                        : 'Vet & Medical Vault Is Adult-Only'
+                    }
+                    description={
+                      activeTab === 'meds'
+                        ? `Prescriptions, dosages, and medicine schedules for ${data.activePet.name} can only be opened with the Adult PIN.`
+                        : `Vaccination records, lab results, medical PDFs, and vet appointments for ${data.activePet.name} can only be opened with the Adult PIN.`
+                    }
+                    hasPin={pinConfigured}
+                    onUnlockClick={() =>
+                      requestAdultUnlock(
+                        activeTab === 'meds'
+                          ? 'Enter your Adult PIN to view or log pet medicines.'
+                          : 'Enter your Adult PIN to view vet visits and medical records.',
+                        activeTab,
+                      )
+                    }
+                    onBackHome={() => switchTabPreservingScroll('home')}
+                  />
+                ))}
+            </Suspense>
           </>
         )}
       </main>
 
-      {/* Sleek Jet Black Mobile Fixed Bottom Tab Bar with Vibrant Yellow Active State */}
+      {/* Android Back Exit Confirmation Toast */}
+      {exitToastVisible && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-24 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-2xl bg-[#111111] text-white border-2 border-[#FACC15] text-xs font-bold shadow-xl whitespace-nowrap"
+        >
+          Press Back again to exit PET411
+        </div>
+      )}
+
+      {/* Sleek 5-Tab Jet Black Mobile Fixed Bottom Tab Bar (Generous 48dp+ Touch Hitboxes) */}
       <nav
         aria-label="Primary mobile navigation"
         className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-[#111111] border-t-2 border-[#FACC15] pb-safe px-safe"
       >
-        <div className="grid grid-cols-6 items-center h-16 landscape-compact-nav">
-          {NAV_TABS.map((tab) => {
+        <div className="grid grid-cols-5 items-center h-16 landscape-compact-nav">
+          {PRIMARY_NAV_TABS.map((tab) => {
             const Icon = tab.icon;
-            const active = activeTab === tab.id;
+            const active =
+              tab.id === 'medical'
+                ? activeTab === 'meds' || activeTab === 'vet'
+                : activeTab === tab.id;
             const locked = Boolean(tab.adultOnly && !adultUnlocked);
             return (
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => handleSelectTab(tab.id)}
-                className="min-h-[50px] landscape-compact-nav-btn flex flex-col items-center justify-center gap-0.5 transition-colors relative"
+                aria-current={active ? 'page' : undefined}
+                aria-label={locked ? `${tab.label} (Adult PIN required)` : tab.label}
+                onClick={() => handleSelectPrimaryNav(tab.id)}
+                className="min-h-[52px] landscape-compact-nav-btn flex flex-col items-center justify-center gap-0.5 transition-colors relative"
                 style={{
-                  color: active ? '#FACC15' : 'rgba(255,255,255,0.68)',
+                  color: active ? '#FACC15' : 'rgba(255,255,255,0.74)',
                 }}
               >
+                {active && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-0 inset-x-3 h-[3px] rounded-b-full bg-[#FACC15]"
+                  />
+                )}
                 <span className="relative inline-flex items-center justify-center">
                   <Icon className="w-[22px] h-[22px]" />
                   {locked && (
@@ -814,40 +1002,46 @@ export default function App() {
         onDelete={data.deletePet}
       />
 
-      <AccountSettingsSheet
-        open={accountSheetOpen}
-        onClose={() => setAccountSheetOpen(false)}
-        profile={data.profile}
-        activePet={data.activePet}
-        billing={petAiSub.billing}
-        adultUnlocked={adultUnlocked}
-        hasAdultPin={pinConfigured}
-        onOpenPaymentCoach={() => setPaymentCoachOpen(true)}
-        onManageAdultPin={handleManageAdultPin}
-        onLockAdultMode={handleLockAdultMode}
-        onUpdateProfile={data.updateUserProfile}
-        onSignOut={data.signOutUser}
-      />
+      <Suspense fallback={null}>
+        {accountSheetOpen && (
+          <AccountSettingsSheet
+            open={accountSheetOpen}
+            onClose={() => setAccountSheetOpen(false)}
+            profile={data.profile}
+            activePet={data.activePet}
+            billing={petAiSub.billing}
+            adultUnlocked={adultUnlocked}
+            hasAdultPin={pinConfigured}
+            onOpenPaymentCoach={() => setPaymentCoachOpen(true)}
+            onManageAdultPin={handleManageAdultPin}
+            onLockAdultMode={handleLockAdultMode}
+            onUpdateProfile={data.updateUserProfile}
+            onSignOut={data.signOutUser}
+          />
+        )}
 
-      <PaymentCoachSheet
-        open={paymentCoachOpen}
-        onClose={() => setPaymentCoachOpen(false)}
-        userEmail={data.user.email || ''}
-        billing={petAiSub.billing}
-        liveRemainingMs={petAiSub.liveRemainingMs}
-        loading={petAiSub.loading}
-        activatingPayment={petAiSub.activating}
-        startingCheckout={petAiSub.startingCheckout}
-        checkoutUrl={petAiSub.checkoutUrl}
-        portalUrl={petAiSub.portalUrl}
-        billingError={petAiSub.billingError}
-        billingNotice={petAiSub.billingNotice}
-        onMarkCheckoutOpened={petAiSub.markCheckoutOpened}
-        onConfirmPaymentCompleted={petAiSub.confirmPaymentCompleted}
-        onStartCheckout={petAiSub.startCheckout}
-        onRefreshStatus={petAiSub.refreshStatus}
-        onOpenPortal={petAiSub.openBillingPortal}
-      />
+        {paymentCoachOpen && (
+          <PaymentCoachSheet
+            open={paymentCoachOpen}
+            onClose={() => setPaymentCoachOpen(false)}
+            userEmail={data.user.email || ''}
+            billing={petAiSub.billing}
+            liveRemainingMs={petAiSub.liveRemainingMs}
+            loading={petAiSub.loading}
+            activatingPayment={petAiSub.activating}
+            startingCheckout={petAiSub.startingCheckout}
+            checkoutUrl={petAiSub.checkoutUrl}
+            portalUrl={petAiSub.portalUrl}
+            billingError={petAiSub.billingError}
+            billingNotice={petAiSub.billingNotice}
+            onMarkCheckoutOpened={petAiSub.markCheckoutOpened}
+            onConfirmPaymentCompleted={petAiSub.confirmPaymentCompleted}
+            onStartCheckout={petAiSub.startCheckout}
+            onRefreshStatus={petAiSub.refreshStatus}
+            onOpenPortal={petAiSub.openBillingPortal}
+          />
+        )}
+      </Suspense>
     </div>
   );
 }

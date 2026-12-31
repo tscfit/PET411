@@ -124,6 +124,7 @@ export function HomeScreen({
 }: HomeScreenProps) {
   const [copiedChip, setCopiedChip] = useState(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [actionToast, setActionToast] = useState('');
 
   const theme = getSpeciesTheme(pet.species);
   const todayIso = getTodayIso();
@@ -240,14 +241,39 @@ export function HomeScreen({
     [medicalRecords, pet.id],
   );
 
+  const nextDueItem = useMemo(
+    () => todayChecklist.find((item) => !item.done) ?? null,
+    [todayChecklist],
+  );
+
+  const handleCompleteWithFeedback = async (item: DailyTodoItem) => {
+    if (busyKey) return;
+    setBusyKey(item.key);
+    try {
+      await item.onComplete();
+      setActionToast(`Marked "${item.title}" done for ${pet.name}.`);
+      window.setTimeout(() => setActionToast(''), 2600);
+    } catch {
+      setActionToast('Could not save right now. Check your connection and try again.');
+      window.setTimeout(() => setActionToast(''), 3200);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
   const handleCopyChip = async () => {
     if (!pet.microchipId) return;
     try {
       await navigator.clipboard.writeText(pet.microchipId);
       setCopiedChip(true);
-      setTimeout(() => setCopiedChip(false), 1800);
+      setActionToast(`Copied ${pet.name}’s ID number.`);
+      window.setTimeout(() => {
+        setCopiedChip(false);
+        setActionToast('');
+      }, 2000);
     } catch {
-      // ignore clipboard errors
+      setActionToast('Unable to copy ID automatically on this browser.');
+      window.setTimeout(() => setActionToast(''), 2400);
     }
   };
 
@@ -330,84 +356,156 @@ export function HomeScreen({
           </div>
         </div>
 
-        {/* Easy-to-Read 4-Block Pet Info Strip */}
-        <dl className="grid grid-cols-2 lg:grid-cols-4 gap-3 mt-5 pt-5 border-t border-black/10">
+        {/* Dominant Primary "What To Do Next" Action Bar (immediately reachable above the fold) */}
+        <div className="mt-4 pt-4 border-t border-black/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          {nextDueItem ? (
+            <>
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-[#52524B]">Up next for {pet.name}</p>
+                <p className="font-display text-sm sm:text-base font-extrabold text-[#111111] truncate">
+                  {nextDueItem.title}
+                </p>
+                <p className="text-xs text-[#52524B] truncate">{nextDueItem.subtitle}</p>
+              </div>
+              <button
+                type="button"
+                disabled={busyKey === nextDueItem.key}
+                onClick={() => void handleCompleteWithFeedback(nextDueItem)}
+                className="w-full sm:w-auto min-h-[50px] px-5 rounded-2xl bg-[#FACC15] text-[#111111] border-2 border-[#111111] text-sm font-extrabold inline-flex items-center justify-center gap-2 hover:bg-[#FDE047] active:scale-[0.98] transition-all shrink-0 disabled:opacity-60"
+              >
+                <Check className="w-4 h-4 shrink-0" />
+                {busyKey === nextDueItem.key ? 'Saving...' : 'Mark Done Now'}
+              </button>
+            </>
+          ) : petGrooming.length === 0 ? (
+            <>
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-[#52524B]">Get started with {pet.name}</p>
+                <p className="font-display text-sm font-extrabold text-[#111111]">
+                  Add a daily or weekly {speciesLabel.toLowerCase()} care routine
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('grooming')}
+                className="w-full sm:w-auto min-h-[50px] px-5 rounded-2xl bg-[#FACC15] text-[#111111] border-2 border-[#111111] text-sm font-extrabold inline-flex items-center justify-center gap-2 hover:bg-[#FDE047] active:scale-[0.98] transition-all shrink-0"
+              >
+                <Plus className="w-4 h-4 shrink-0" />
+                Add Care Routine
+              </button>
+            </>
+          ) : (
+            <>
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-[#52524B]">All caught up for {pet.name}</p>
+                <p className="font-display text-sm font-extrabold text-[#111111]">
+                  Ask Pet AI by voice or photo anytime
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onOpenAiSection('chat')}
+                className="w-full sm:w-auto min-h-[50px] px-5 rounded-2xl bg-[#FACC15] text-[#111111] border-2 border-[#111111] text-sm font-extrabold inline-flex items-center justify-center gap-2 hover:bg-[#FDE047] active:scale-[0.98] transition-all shrink-0"
+              >
+                <MessageCircle className="w-4 h-4 shrink-0" />
+                Ask Pet AI
+              </button>
+            </>
+          )}
+        </div>
+
+        {actionToast && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="mt-3 rounded-xl bg-[#111111] text-[#FACC15] px-3.5 py-2 text-xs font-bold flex items-center gap-2"
+          >
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>{actionToast}</span>
+          </div>
+        )}
+
+        {/* Easy-to-Read 4-Block Pet Info Strip (All interactive controls >= 44px touch height) */}
+        <dl className="grid grid-cols-2 lg:grid-cols-4 gap-3 mt-4 pt-4 border-t border-black/10">
           <div className="p-3.5 rounded-2xl bg-[#FEF9C3]/75">
             <dt className="text-xs font-medium text-[#52524B]">Age</dt>
             <dd className="font-display text-base font-extrabold text-[#111111] mt-0.5 tabular-nums">
               {formatAgeFromBirthday(pet.birthday)}
             </dd>
             {pet.birthday && (
-              <p className="text-[11px] text-[#52524B] mt-0.5 tabular-nums">
+              <p className="text-xs text-[#52524B] mt-0.5 tabular-nums">
                 Born {formatShortDate(pet.birthday)}
               </p>
             )}
           </div>
 
-          <div className="p-3.5 rounded-2xl bg-[#FEF9C3]/75">
-            <dt className="text-xs font-medium text-[#52524B]">Weight</dt>
-            <dd className="font-mono-num text-base font-extrabold text-[#111111] mt-0.5">
-              {pet.weight > 0 ? `${pet.weight} ${pet.weightUnit}` : 'Add weight'}
-            </dd>
+          <div className="p-3.5 rounded-2xl bg-[#FEF9C3]/75 flex flex-col justify-between">
+            <div>
+              <dt className="text-xs font-medium text-[#52524B]">Weight</dt>
+              <dd className="font-mono-num text-base font-extrabold text-[#111111] mt-0.5">
+                {pet.weight > 0 ? `${pet.weight} ${pet.weightUnit}` : 'Add weight'}
+              </dd>
+            </div>
             <button
               type="button"
               onClick={() => onOpenAiSection('photo')}
-              className="text-[11px] font-bold underline mt-0.5 text-[#111111]"
+              className="min-h-[44px] -mx-1 px-1 text-left text-xs font-bold underline text-[#111111] inline-flex items-center"
             >
               Check healthy range
             </button>
           </div>
 
-          <div className="p-3.5 rounded-2xl bg-[#FEF9C3]/75">
-            <dt className="text-xs font-medium text-[#52524B]">ID / Microchip</dt>
-            <dd className="font-mono-num text-sm font-extrabold text-[#111111] mt-1 truncate">
-              {pet.microchipId || 'None saved'}
-            </dd>
+          <div className="p-3.5 rounded-2xl bg-[#FEF9C3]/75 flex flex-col justify-between">
+            <div>
+              <dt className="text-xs font-medium text-[#52524B]">ID / Microchip</dt>
+              <dd className="font-mono-num text-sm font-extrabold text-[#111111] mt-1 truncate">
+                {pet.microchipId || 'None saved'}
+              </dd>
+            </div>
             {pet.microchipId && (
               <button
                 type="button"
                 onClick={handleCopyChip}
-                className="text-[11px] font-bold inline-flex items-center gap-1 mt-0.5 text-[#111111]"
+                className="min-h-[44px] -mx-1 px-1 text-xs font-bold inline-flex items-center gap-1.5 text-[#111111]"
               >
-                {copiedChip ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                {copiedChip ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                 {copiedChip ? 'Copied!' : 'Copy ID'}
               </button>
             )}
           </div>
 
-          <div className="p-3.5 rounded-2xl bg-[#FEF9C3]/75">
-            <dt className="text-xs font-medium text-[#52524B]">Medical Vault</dt>
-            {adultUnlocked ? (
-              <>
+          <div className="p-3.5 rounded-2xl bg-[#FEF9C3]/75 flex flex-col justify-between">
+            <div>
+              <dt className="text-xs font-medium text-[#52524B]">Medical Vault</dt>
+              {adultUnlocked ? (
                 <dd className="font-display text-base font-extrabold text-[#111111] mt-0.5 tabular-nums">
                   {petRecordCount} {petRecordCount === 1 ? 'record' : 'records'}
                 </dd>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('vet')}
-                  className="text-[11px] font-bold underline mt-0.5 text-[#111111]"
-                >
-                  Open folder
-                </button>
-              </>
-            ) : (
-              <>
+              ) : (
                 <dd className="font-display text-sm font-extrabold text-[#111111] mt-1 inline-flex items-center gap-1.5">
                   <Lock className="w-3.5 h-3.5 text-[#111111]" />
                   Adults Only
                 </dd>
-                <div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onRequestAdultUnlock('Unlock with your Adult PIN to view vet records.', 'vet')
-                    }
-                    className="text-[11px] font-bold underline mt-0.5 text-[#111111]"
-                  >
-                    {hasAdultPin ? 'Unlock with PIN' : 'Set Adult PIN'}
-                  </button>
-                </div>
-              </>
+              )}
+            </div>
+            {adultUnlocked ? (
+              <button
+                type="button"
+                onClick={() => onNavigate('vet')}
+                className="min-h-[44px] -mx-1 px-1 text-left text-xs font-bold underline text-[#111111] inline-flex items-center"
+              >
+                Open folder
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() =>
+                  onRequestAdultUnlock('Unlock with your Adult PIN to view vet records.', 'vet')
+                }
+                className="min-h-[44px] -mx-1 px-1 text-left text-xs font-bold underline text-[#111111] inline-flex items-center"
+              >
+                {hasAdultPin ? 'Unlock with PIN' : 'Set Adult PIN'}
+              </button>
             )}
           </div>
         </dl>
@@ -581,8 +679,8 @@ export function HomeScreen({
                     <button
                       type="button"
                       disabled={busyKey === item.key}
-                      onClick={() => void item.onComplete()}
-                      className="min-h-[46px] px-5 rounded-2xl text-sm font-extrabold bg-[#FACC15] text-[#111111] border-2 border-[#111111] hover:bg-[#FDE047] shrink-0 whitespace-nowrap active:scale-[0.97] transition-all disabled:opacity-60"
+                      onClick={() => void handleCompleteWithFeedback(item)}
+                      className="min-h-[48px] px-5 rounded-2xl text-sm font-extrabold bg-[#FACC15] text-[#111111] border-2 border-[#111111] hover:bg-[#FDE047] shrink-0 whitespace-nowrap active:scale-[0.97] transition-all disabled:opacity-60"
                     >
                       {busyKey === item.key ? 'Saving...' : 'Done!'}
                     </button>

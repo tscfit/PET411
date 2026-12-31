@@ -4,6 +4,7 @@ interface CapacitorConfig {
   webDir: string;
   server?: {
     androidScheme?: string;
+    cleartext?: boolean;
   };
   android?: {
     allowMixedContent?: boolean;
@@ -15,9 +16,9 @@ interface CapacitorConfig {
 
 /**
  * PET411 Android APK (Capacitor) configuration.
- * - Adapts automatically to all phone/tablet screen sizes and both vertical (portrait) &
- *   horizontal (landscape) orientations via edge-to-edge safe-area insets (no orientation lock).
- * - Connects to the same Stripe account as TSCFIT via server-side STRIPE_SECRET_KEY.
+ * - App ID: com.pet411.app | Display Name: PET411 | Version synced from package.json (1.0.0).
+ * - Uses HTTPS-only Android WebView scheme (cleartext disabled) with edge-to-edge safe areas.
+ * - Supports both portrait & landscape phone/tablet orientations with dark #111111 status bar & splash.
  */
 const config: CapacitorConfig = {
   appId: 'com.pet411.app',
@@ -25,13 +26,25 @@ const config: CapacitorConfig = {
   webDir: 'dist',
   server: {
     androidScheme: 'https',
+    cleartext: false,
   },
   android: {
     allowMixedContent: false,
-    backgroundColor: '#FEFCE8',
+    backgroundColor: '#111111',
     adjustMarginsForEdgeToEdge: 'auto',
   },
   plugins: {
+    StatusBar: {
+      style: 'DARK',
+      backgroundColor: '#111111',
+      overlaysWebView: false,
+    },
+    SplashScreen: {
+      launchAutoHide: true,
+      launchShowDuration: 1200,
+      backgroundColor: '#111111',
+      showSpinner: false,
+    },
     LocalNotifications: {
       smallIcon: 'ic_stat_pet411',
       iconColor: '#FACC15',
