@@ -5,22 +5,20 @@ import { auth, googleProvider } from '../firebase';
 import { Pet411Logo } from './Pet411Logo';
 
 interface MobileAuthBridgeProps {
-  state: string;
+  nonce: string;
 }
 
 /**
  * Rendered in Chrome when the installed PET411 Android APK opens
- * `https://<live-app>/?mobileAuth=1&state=<state>`.
- * Runs standard Firebase Google Sign-In on the authorized web domain, sends the
- * Google OAuth credential to the one-time PKCE-bound server session, and redirects
- * back to `pet411://auth-callback`.
+ * `https://<live-app>/?mobileAuth=1&nonce=<nonce>`.
+ * Runs standard Firebase Google Sign-In on the authorized web domain and hands the
+ * Google OAuth token directly back to the APK via the local `pet411://auth-callback#...`
+ * deep link (in the URL fragment so no backend relay or server logging is needed).
  */
-export function MobileAuthBridge({ state }: MobileAuthBridgeProps) {
+export function MobileAuthBridge({ nonce }: MobileAuthBridgeProps) {
   const [status, setStatus] = useState<'idle' | 'signing_in' | 'done' | 'error'>('idle');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [callbackUrl, setCallbackUrl] = useState<string>(
-    `pet411://auth-callback?state=${encodeURIComponent(state)}`,
-  );
+  const [callbackUrl, setCallbackUrl] = useState<string>('');
   const [signedInEmail, setSignedInEmail] = useState<string>('');
 
   const handleGoogleSignIn = async () => {
@@ -33,44 +31,21 @@ export function MobileAuthBridge({ state }: MobileAuthBridgeProps) {
       const googleAccessToken = cred?.accessToken || '';
 
       if (!googleIdToken && !googleAccessToken) {
-        throw new Error('Google did not return a sign-in token. Please try again.');
+        throw new Error('Google did not return a sign-in credential. Please try again.');
       }
 
-      const firebaseIdToken = await result.user.getIdToken();
-      const res = await fetch('/api/mobile-auth/complete', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${firebaseIdToken}`,
-        },
-        body: JSON.stringify({
-          state,
-          idToken: googleIdToken,
-          accessToken: googleAccessToken,
-        }),
-      });
+      const hashParams = new URLSearchParams();
+      hashParams.set('nonce', nonce);
+      if (googleIdToken) hashParams.set('idToken', googleIdToken);
+      if (googleAccessToken) hashParams.set('accessToken', googleAccessToken);
 
-      const payload = (await res.json().catch(() => ({}))) as {
-        ok?: boolean;
-        callbackUrl?: string;
-        error?: string;
-      };
-
-      if (!res.ok || !payload.ok) {
-        throw new Error(
-          payload.error ||
-            'Could not link your sign-in back to the PET411 app. Please return to the app and tap Sign In again.',
-        );
-      }
-
-      const nextCallback =
-        payload.callbackUrl || `pet411://auth-callback?state=${encodeURIComponent(state)}`;
-      setCallbackUrl(nextCallback);
+      const deepLink = `pet411://auth-callback#${hashParams.toString()}`;
+      setCallbackUrl(deepLink);
       setSignedInEmail(result.user.email || result.user.displayName || '');
       setStatus('done');
 
-      // Automatically bounce back into the PET411 Android app
-      window.location.href = nextCallback;
+      // Immediately hand off to the PET411 Android APK
+      window.location.href = deepLink;
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to complete Google sign-in.';
       if (msg.includes('popup-closed-by-user')) {
@@ -104,22 +79,17 @@ export function MobileAuthBridge({ state }: MobileAuthBridgeProps) {
                   You&apos;re signed in!
                 </h1>
                 <p className="text-sm text-[#52524B]">
-                  {signedInEmail
-                    ? `Signed in as ${signedInEmail}. `
-                    : ''}
-                  Return to the PET411 app now — it will open your pets automatically.
+                  {signedInEmail ? `Signed in as ${signedInEmail}. ` : ''}
+                  Tap below to jump straight back into the PET411 Android app.
                 </p>
               </div>
               <a
                 href={callbackUrl}
                 className="w-full min-h-[54px] px-6 py-3.5 rounded-2xl bg-[#FACC15] text-[#111111] border-2 border-[#111111] font-extrabold text-base flex items-center justify-center gap-2.5 hover:bg-[#FDE047] transition-colors"
               >
-                <span>Return to PET411 App</span>
+                <span>Open PET411 App</span>
                 <ExternalLink className="w-5 h-5" />
               </a>
-              <p className="text-xs text-center text-[#52524B]">
-                If the button does not switch apps automatically, simply switch back to PET411 from your phone&apos;s app switcher.
-              </p>
             </>
           ) : (
             <>
@@ -132,7 +102,7 @@ export function MobileAuthBridge({ state }: MobileAuthBridgeProps) {
                   Finish signing in to the PET411 Android app
                 </h1>
                 <p className="text-sm text-[#52524B] leading-relaxed">
-                  Tap below to sign in with your Google account, then we&apos;ll send you right back into PET411.
+                  Tap below to sign in with Google, then we&apos;ll send you right back into PET411.
                 </p>
               </div>
 

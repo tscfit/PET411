@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  createUserWithEmailAndPassword,
   GoogleAuthProvider,
   onAuthStateChanged,
+  sendPasswordResetEmail,
   signInWithCredential,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
+  updateProfile,
   type User,
 } from 'firebase/auth';
 import {
@@ -26,13 +30,13 @@ import { addDaysToIso, generateSafeId, getTodayIso } from '../lib/dateUtils';
 import { deleteMediaFile } from '../lib/mediaVault';
 import {
   closeExternalAuthBrowser,
-  exchangeMobileAuthSession,
+  createDirectMobileAuthSession,
   isNativeMobileApp,
-  loadPendingMobileAuth,
+  loadPendingMobileNonce,
   openExternalAuthBrowser,
-  savePendingMobileAuth,
-  startMobileAuthSession,
-  type PendingMobileAuth,
+  parseMobileAuthCallbackUrl,
+  savePendingMobileNonce,
+  type PendingMobileNonce,
 } from '../lib/mobileAuth';
 import { syncNativeReminders } from '../lib/notifications';
 import { seedStarterPetsForUser } from '../lib/seedData';
@@ -76,7 +80,7 @@ export function usePet411Data() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [awaitingBrowserAuth, setAwaitingBrowserAuth] = useState(false);
   const [seedingDemo, setSeedingDemo] = useState(false);
-  const pendingAuthRef = useRef<PendingMobileAuth | null>(null);
+  const pendingAuthRef = useRef<PendingMobileNonce | null>(null);
   const exchangingRef = useRef(false);
 
   // 1. Auth readiness gate
@@ -223,112 +227,93 @@ export function usePet411Data() {
 
   const cancelMobileSignIn = useCallback(() => {
     pendingAuthRef.current = null;
-    savePendingMobileAuth(null);
+    savePendingMobileNonce(null);
     setAwaitingBrowserAuth(false);
     setAuthError(null);
   }, []);
 
-  const tryCompletePendingMobileAuth = useCallback(async () => {
-    const pending = pendingAuthRef.current || loadPendingMobileAuth();
-    if (!pending || exchangingRef.current || auth.currentUser) return;
-    pendingAuthRef.current = pending;
+  const handleMobileCallbackUrl = useCallback(async (rawUrl: string) => {
+    const parsed = parseMobileAuthCallbackUrl(rawUrl);
+    if (!parsed || exchangingRef.current || auth.currentUser) return;
+
+    const pending = pendingAuthRef.current || loadPendingMobileNonce();
+    if (!pending || pending.nonce !== parsed.nonce) {
+      setAuthError('Sign-in link did not match this session. Please tap Continue with Google again.');
+      setAwaitingBrowserAuth(false);
+      return;
+    }
+
     exchangingRef.current = true;
     try {
-      const result = await exchangeMobileAuthSession(pending.state, pending.verifier);
-      if (result.status === 'ready') {
-        pendingAuthRef.current = null;
-        savePendingMobileAuth(null);
-        await closeExternalAuthBrowser();
-        const credential = GoogleAuthProvider.credential(
-          result.idToken || null,
-          result.accessToken || null,
-        );
-        await signInWithCredential(auth, credential);
-        setAwaitingBrowserAuth(false);
-        setAuthError(null);
-      } else if (result.status === 'expired') {
-        pendingAuthRef.current = null;
-        savePendingMobileAuth(null);
-        setAwaitingBrowserAuth(false);
-        setAuthError(result.error);
-      }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to finish sign-in.';
-      setAuthError(msg);
       pendingAuthRef.current = null;
-      savePendingMobileAuth(null);
+      savePendingMobileNonce(null);
+      await closeExternalAuthBrowser();
+      const credential = GoogleAuthProvider.credential(
+        parsed.idToken || null,
+        parsed.accessToken || null,
+      );
+      await signInWithCredential(auth, credential);
+      setAwaitingBrowserAuth(false);
+      setAuthError(null);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to finish Google sign-in.';
+      setAuthError(msg);
       setAwaitingBrowserAuth(false);
     } finally {
       exchangingRef.current = false;
     }
   }, []);
 
-  // Resume/poll PKCE mobile browser auth handoff inside installed Android APK
+  // Listen for `pet411://auth-callback#...` (both warm resume via appUrlOpen and cold launch via getLaunchUrl)
   useEffect(() => {
     if (!isNativeMobileApp() || user) return;
 
-    const existing = loadPendingMobileAuth();
+    const existing = loadPendingMobileNonce();
     if (existing) {
       pendingAuthRef.current = existing;
       setAwaitingBrowserAuth(true);
-      void tryCompletePendingMobileAuth();
     }
 
-    if (!awaitingBrowserAuth && !existing) return;
-
-    const pollTimer = window.setInterval(() => {
-      void tryCompletePendingMobileAuth();
-    }, 2000);
-
-    const onVisibilityOrFocus = () => {
-      if (document.visibilityState === 'visible') {
-        void tryCompletePendingMobileAuth();
-      }
-    };
-    window.addEventListener('focus', onVisibilityOrFocus);
-    document.addEventListener('visibilitychange', onVisibilityOrFocus);
-
     let removed = false;
-    const pluginRemovers: Array<() => Promise<void> | void> = [];
+    let removeUrlListener: (() => Promise<void> | void) | null = null;
     const capWindow = window as unknown as {
       Capacitor?: {
         Plugins?: {
           App?: {
+            getLaunchUrl?: () => Promise<{ url?: string } | undefined>;
             addListener?: (
               event: string,
-              cb: (data: { url?: string; isActive?: boolean }) => void,
+              cb: (data: { url?: string }) => void,
             ) => Promise<{ remove: () => Promise<void> }> | { remove: () => Promise<void> };
           };
         };
       };
     };
     const appPlugin = capWindow.Capacitor?.Plugins?.App;
-    if (appPlugin?.addListener) {
+    if (appPlugin) {
       const wire = async () => {
         try {
-          const urlHandle = await appPlugin.addListener!('appUrlOpen', (data) => {
-            if (data?.url?.startsWith('pet411://auth-callback')) {
-              void tryCompletePendingMobileAuth();
+          if (appPlugin.getLaunchUrl) {
+            const launched = await appPlugin.getLaunchUrl();
+            if (!removed && launched?.url) {
+              void handleMobileCallbackUrl(launched.url);
             }
-          });
-          if (removed) {
-            void urlHandle?.remove?.();
-          } else if (urlHandle?.remove) {
-            pluginRemovers.push(() => urlHandle.remove());
           }
         } catch {
           // ignore
         }
         try {
-          const stateHandle = await appPlugin.addListener!('appStateChange', (data) => {
-            if (data?.isActive) {
-              void tryCompletePendingMobileAuth();
+          if (appPlugin.addListener) {
+            const handle = await appPlugin.addListener('appUrlOpen', (data) => {
+              if (data?.url) {
+                void handleMobileCallbackUrl(data.url);
+              }
+            });
+            if (removed) {
+              void handle?.remove?.();
+            } else if (handle?.remove) {
+              removeUrlListener = () => handle.remove();
             }
-          });
-          if (removed) {
-            void stateHandle?.remove?.();
-          } else if (stateHandle?.remove) {
-            pluginRemovers.push(() => stateHandle.remove());
           }
         } catch {
           // ignore
@@ -339,24 +324,21 @@ export function usePet411Data() {
 
     return () => {
       removed = true;
-      window.clearInterval(pollTimer);
-      window.removeEventListener('focus', onVisibilityOrFocus);
-      document.removeEventListener('visibilitychange', onVisibilityOrFocus);
-      for (const remove of pluginRemovers) {
-        void remove();
+      if (removeUrlListener) {
+        void removeUrlListener();
       }
     };
-  }, [awaitingBrowserAuth, user, tryCompletePendingMobileAuth]);
+  }, [user, handleMobileCallbackUrl]);
 
   const signInWithGoogle = useCallback(async () => {
     setAuthError(null);
 
-    // Installed Capacitor Android APK: use PKCE-bound Chrome handoff + signInWithCredential
-    // so Google OAuth runs in real Chrome on the authorized web domain (avoids WebView
-    // auth/unauthorized-domain and "The requested action is invalid.").
+    // Installed Capacitor Android APK: open Chrome directly on the authorized PET411
+    // web domain (zero cross-origin fetch!) and receive the Google OAuth credential back
+    // over the local `pet411://auth-callback#...` deep link for signInWithCredential.
     if (isNativeMobileApp()) {
       try {
-        const session = await startMobileAuthSession();
+        const session = createDirectMobileAuthSession();
         pendingAuthRef.current = session;
         setAwaitingBrowserAuth(true);
         await openExternalAuthBrowser(session.authUrl);
@@ -365,7 +347,7 @@ export function usePet411Data() {
         const msg =
           error instanceof Error
             ? error.message
-            : 'Unable to open Google sign-in. Check your internet connection and try again.';
+            : 'Unable to open Google sign-in browser. Please try again.';
         setAuthError(msg);
       }
       return;
@@ -378,6 +360,80 @@ export function usePet411Data() {
       if (!msg.includes('popup-closed-by-user')) {
         setAuthError(msg);
       }
+    }
+  }, []);
+
+  const formatEmailAuthError = (error: unknown, fallback: string): string => {
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code || '')
+        : '';
+    const msg = error instanceof Error ? error.message : '';
+    const combined = `${code} ${msg}`;
+
+    if (combined.includes('auth/operation-not-allowed')) {
+      return 'Email/Password sign-in is not turned on in Firebase Console yet. Enable Email/Password under Authentication -> Sign-in method, or use Continue with Google.';
+    }
+    if (
+      combined.includes('auth/invalid-credential') ||
+      combined.includes('auth/wrong-password') ||
+      combined.includes('auth/user-not-found')
+    ) {
+      return 'Incorrect email or password. Double-check your details or switch to Create Account.';
+    }
+    if (combined.includes('auth/email-already-in-use')) {
+      return 'An account already exists with that email. Switch to Sign In instead.';
+    }
+    if (combined.includes('auth/weak-password')) {
+      return 'Password must be at least 6 characters long.';
+    }
+    if (combined.includes('auth/invalid-email')) {
+      return 'Please enter a valid email address.';
+    }
+    if (combined.includes('auth/too-many-requests')) {
+      return 'Too many attempts right now. Please wait a minute and try again.';
+    }
+    if (combined.includes('auth/network-request-failed')) {
+      return 'Network error. Check your internet connection and try again.';
+    }
+    return msg || fallback;
+  };
+
+  const signInWithEmail = useCallback(async (email: string, password: string) => {
+    setAuthError(null);
+    try {
+      await signInWithEmailAndPassword(auth, email.trim(), password);
+    } catch (error) {
+      setAuthError(formatEmailAuthError(error, 'Unable to sign in with email and password.'));
+    }
+  }, []);
+
+  const signUpWithEmail = useCallback(
+    async (email: string, password: string, displayName?: string) => {
+      setAuthError(null);
+      try {
+        const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+        const cleanName = clampStr(displayName, FIELD_LIMITS.displayName);
+        if (cleanName) {
+          await updateProfile(cred.user, { displayName: cleanName }).catch(() => {
+            // Non-blocking profile display name update
+          });
+        }
+      } catch (error) {
+        setAuthError(formatEmailAuthError(error, 'Unable to create your account right now.'));
+      }
+    },
+    [],
+  );
+
+  const resetPasswordForEmail = useCallback(async (email: string): Promise<boolean> => {
+    setAuthError(null);
+    try {
+      await sendPasswordResetEmail(auth, email.trim());
+      return true;
+    } catch (error) {
+      setAuthError(formatEmailAuthError(error, 'Unable to send password reset email.'));
+      return false;
     }
   }, []);
 
@@ -923,6 +979,9 @@ export function usePet411Data() {
     vetContacts,
     medicalRecords,
     signInWithGoogle,
+    signInWithEmail,
+    signUpWithEmail,
+    resetPasswordForEmail,
     cancelMobileSignIn,
     signOutUser,
     selectActivePet,

@@ -1,18 +1,23 @@
 import { Capacitor } from '@capacitor/core';
 
-const DEFAULT_LIVE_API_BASE = 'https://ais-pre-au7l6nlon3xzovcmdfs4gz-942030137688.us-east1.run.app';
-const PENDING_AUTH_KEY = 'pet411_pending_mobile_auth_v1';
+const DEFAULT_LIVE_WEB_URL = 'https://ais-pre-au7l6nlon3xzovcmdfs4gz-942030137688.us-east1.run.app';
+const PENDING_NONCE_KEY = 'pet411_mobile_auth_nonce_v2';
 
-export interface PendingMobileAuth {
-  state: string;
-  verifier: string;
+export interface PendingMobileNonce {
+  nonce: string;
   authUrl: string;
   createdAt: number;
 }
 
+export interface MobileAuthCallbackPayload {
+  nonce: string;
+  idToken: string;
+  accessToken: string;
+}
+
 /**
  * Returns true when running inside the installed Capacitor Android/iOS APK WebView
- * (where Firebase popup OAuth is blocked by Android WebView / unauthorized-domain).
+ * (where Firebase popup OAuth fails with auth/unauthorized-domain).
  */
 export function isNativeMobileApp(): boolean {
   if (typeof window === 'undefined') return false;
@@ -27,137 +32,110 @@ export function isNativeMobileApp(): boolean {
   );
 }
 
-export function resolveMobileApiBase(): string {
+export function resolveMobileWebBase(): string {
   const configured =
     (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim().replace(/\/+$/, '') || '';
   if (configured) return configured;
-  if (isNativeMobileApp()) return DEFAULT_LIVE_API_BASE;
-  return '';
+  return DEFAULT_LIVE_WEB_URL;
 }
 
-export function savePendingMobileAuth(session: PendingMobileAuth | null) {
+function generateRandomHex(bytesLength = 24): string {
+  const bytes = new Uint8Array(bytesLength);
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export function savePendingMobileNonce(session: PendingMobileNonce | null) {
   try {
     if (!session) {
-      window.sessionStorage.removeItem(PENDING_AUTH_KEY);
-      window.localStorage.removeItem(PENDING_AUTH_KEY);
+      window.sessionStorage.removeItem(PENDING_NONCE_KEY);
+      window.localStorage.removeItem(PENDING_NONCE_KEY);
       return;
     }
     const serialized = JSON.stringify(session);
-    window.sessionStorage.setItem(PENDING_AUTH_KEY, serialized);
-    window.localStorage.setItem(PENDING_AUTH_KEY, serialized);
+    window.sessionStorage.setItem(PENDING_NONCE_KEY, serialized);
+    window.localStorage.setItem(PENDING_NONCE_KEY, serialized);
   } catch {
-    // ignore storage quota errors
+    // ignore storage errors
   }
 }
 
-export function loadPendingMobileAuth(): PendingMobileAuth | null {
+export function loadPendingMobileNonce(): PendingMobileNonce | null {
   try {
     const raw =
-      window.sessionStorage.getItem(PENDING_AUTH_KEY) ||
-      window.localStorage.getItem(PENDING_AUTH_KEY);
+      window.sessionStorage.getItem(PENDING_NONCE_KEY) ||
+      window.localStorage.getItem(PENDING_NONCE_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<PendingMobileAuth>;
+    const parsed = JSON.parse(raw) as Partial<PendingMobileNonce>;
     if (
-      typeof parsed.state === 'string' &&
-      typeof parsed.verifier === 'string' &&
+      typeof parsed.nonce === 'string' &&
       typeof parsed.createdAt === 'number' &&
-      Date.now() - parsed.createdAt < 3 * 60 * 1000
+      Date.now() - parsed.createdAt < 10 * 60 * 1000
     ) {
       return {
-        state: parsed.state,
-        verifier: parsed.verifier,
+        nonce: parsed.nonce,
         authUrl: typeof parsed.authUrl === 'string' ? parsed.authUrl : '',
         createdAt: parsed.createdAt,
       };
     }
-    savePendingMobileAuth(null);
+    savePendingMobileNonce(null);
     return null;
   } catch {
     return null;
   }
 }
 
-export async function startMobileAuthSession(): Promise<PendingMobileAuth> {
-  const base = resolveMobileApiBase();
-  const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), 15_000);
-  try {
-    const res = await fetch(`${base}/api/mobile-auth/start`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      signal: controller.signal,
-    });
-    const data = (await res.json().catch(() => ({}))) as {
-      state?: string;
-      verifier?: string;
-      authUrl?: string;
-      error?: string;
-    };
-    if (!res.ok || !data.state || !data.verifier || !data.authUrl) {
-      throw new Error(
-        data.error ||
-          'Could not start sign-in. Make sure you are connected to the internet and try again.',
-      );
-    }
-    const session: PendingMobileAuth = {
-      state: data.state,
-      verifier: data.verifier,
-      authUrl: data.authUrl,
-      createdAt: Date.now(),
-    };
-    savePendingMobileAuth(session);
-    return session;
-  } catch (err) {
-    if (err instanceof DOMException && err.name === 'AbortError') {
-      throw new Error('Sign-in server took too long to respond. Please check your connection and try again.');
-    }
-    throw err;
-  } finally {
-    window.clearTimeout(timer);
-  }
+/**
+ * Zero-fetch local session creation: generates a CSRF nonce on-device and builds the
+ * Chrome sign-in URL directly, avoiding cross-origin fetch() calls to preview proxies.
+ */
+export function createDirectMobileAuthSession(): PendingMobileNonce {
+  const nonce = generateRandomHex(24);
+  const base = resolveMobileWebBase();
+  const authUrl = `${base}/?mobileAuth=1&nonce=${encodeURIComponent(nonce)}`;
+  const session: PendingMobileNonce = {
+    nonce,
+    authUrl,
+    createdAt: Date.now(),
+  };
+  savePendingMobileNonce(session);
+  return session;
 }
 
-export async function exchangeMobileAuthSession(
-  state: string,
-  verifier: string,
-): Promise<
-  | { status: 'pending' }
-  | { status: 'expired'; error: string }
-  | { status: 'ready'; idToken: string; accessToken: string }
-> {
-  const base = resolveMobileApiBase();
-  const res = await fetch(`${base}/api/mobile-auth/exchange`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ state, verifier }),
-  });
-  const data = (await res.json().catch(() => ({}))) as {
-    status?: string;
-    idToken?: string;
-    accessToken?: string;
-    error?: string;
-  };
-  if (res.status === 410 || data.status === 'expired') {
-    return {
-      status: 'expired',
-      error: data.error || 'Sign-in expired. Tap Continue with Google to try again.',
-    };
+/**
+ * Parses `pet411://auth-callback#nonce=...&idToken=...&accessToken=...`
+ * (also tolerates query string parameters if a browser converts `#` to `?`).
+ */
+export function parseMobileAuthCallbackUrl(url: string): MobileAuthCallbackPayload | null {
+  if (!url || !url.startsWith('pet411://auth-callback')) return null;
+  try {
+    const hashIdx = url.indexOf('#');
+    const queryIdx = url.indexOf('?');
+    const rawParams =
+      hashIdx >= 0
+        ? url.slice(hashIdx + 1)
+        : queryIdx >= 0
+          ? url.slice(queryIdx + 1)
+          : '';
+    if (!rawParams) return null;
+    const params = new URLSearchParams(rawParams);
+    const nonce = params.get('nonce')?.trim() || '';
+    const idToken = params.get('idToken')?.trim() || '';
+    const accessToken = params.get('accessToken')?.trim() || '';
+    if (!nonce || (!idToken && !accessToken)) return null;
+    return { nonce, idToken, accessToken };
+  } catch {
+    return null;
   }
-  if (!res.ok) {
-    throw new Error(data.error || 'Could not complete sign-in. Please try again.');
-  }
-  if (data.status === 'ready') {
-    return {
-      status: 'ready',
-      idToken: data.idToken || '',
-      accessToken: data.accessToken || '',
-    };
-  }
-  return { status: 'pending' };
 }
 
 export async function openExternalAuthBrowser(url: string): Promise<void> {
-  // Prefer Capacitor Browser (Android Chrome Custom Tab) when bundled in the APK
   try {
     const capWindow = window as unknown as {
       Capacitor?: {
@@ -174,7 +152,7 @@ export async function openExternalAuthBrowser(url: string): Promise<void> {
       return;
     }
   } catch {
-    // fall through to anchor / window.open
+    // fall through to anchor click
   }
 
   const link = document.createElement('a');
@@ -199,6 +177,6 @@ export async function closeExternalAuthBrowser(): Promise<void> {
     };
     await capWindow.Capacitor?.Plugins?.Browser?.close?.();
   } catch {
-    // no-op on Android Chrome Custom Tabs or standard browser
+    // no-op
   }
 }

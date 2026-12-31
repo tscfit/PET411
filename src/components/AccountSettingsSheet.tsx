@@ -3,6 +3,7 @@ import {
   Bell,
   Check,
   CreditCard,
+  Fingerprint,
   HelpCircle,
   KeyRound,
   Lock,
@@ -11,6 +12,16 @@ import {
   Smartphone,
 } from 'lucide-react';
 import type { PetAiBillingStatus } from '../hooks/usePetAiSubscription';
+import {
+  checkBiometricSupport,
+  disableAppLock,
+  getAppLockConfig,
+  promptBiometricUnlock,
+  saveAppLockPin,
+  updateAppLockBiometricToggle,
+  type AppLockConfig,
+  type BiometricSupportInfo,
+} from '../lib/appLock';
 import {
   getNotificationPermissionState,
   isNativeCapacitorAndroid,
@@ -24,6 +35,7 @@ import { BottomSheet } from './BottomSheet';
 interface AccountSettingsSheetProps {
   open: boolean;
   onClose: () => void;
+  uid: string;
   profile: UserProfile | null;
   activePet: Pet | null;
   billing: PetAiBillingStatus | null;
@@ -32,6 +44,7 @@ interface AccountSettingsSheetProps {
   onOpenPaymentCoach: () => void;
   onManageAdultPin: () => void;
   onLockAdultMode: () => void;
+  onLockAppNow: () => void;
   onUpdateProfile: (updates: { displayName: string; emergencyPhone: string }) => Promise<void>;
   onSignOut: () => Promise<void>;
 }
@@ -39,6 +52,7 @@ interface AccountSettingsSheetProps {
 export function AccountSettingsSheet({
   open,
   onClose,
+  uid,
   profile,
   activePet,
   billing,
@@ -47,6 +61,7 @@ export function AccountSettingsSheet({
   onOpenPaymentCoach,
   onManageAdultPin,
   onLockAdultMode,
+  onLockAppNow,
   onUpdateProfile,
   onSignOut,
 }: AccountSettingsSheetProps) {
@@ -57,6 +72,19 @@ export function AccountSettingsSheet({
   const [formError, setFormError] = useState('');
   const [permState, setPermState] = useState<NotificationPermissionState>('prompt');
   const [testNotice, setTestNotice] = useState('');
+  const [appLockCfg, setAppLockCfg] = useState<AppLockConfig | null>(null);
+  const [bioSupport, setBioSupport] = useState<BiometricSupportInfo>({
+    available: false,
+    mode: 'none',
+    label: 'Biometrics',
+  });
+  const [editingAppPin, setEditingAppPin] = useState(false);
+  const [pinDraft, setPinDraft] = useState('');
+  const [pinConfirm, setPinConfirm] = useState('');
+  const [wantBiometrics, setWantBiometrics] = useState(true);
+  const [appLockMsg, setAppLockMsg] = useState('');
+  const [appLockErr, setAppLockErr] = useState('');
+  const [confirmDisableLock, setConfirmDisableLock] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -65,8 +93,18 @@ export function AccountSettingsSheet({
     setSavedNotice(false);
     setFormError('');
     setTestNotice('');
+    setEditingAppPin(false);
+    setPinDraft('');
+    setPinConfirm('');
+    setAppLockMsg('');
+    setAppLockErr('');
+    setConfirmDisableLock(false);
+    const currentLock = getAppLockConfig(uid);
+    setAppLockCfg(currentLock);
+    setWantBiometrics(currentLock ? currentLock.biometricEnabled : true);
     void getNotificationPermissionState().then(setPermState);
-  }, [open, profile]);
+    void checkBiometricSupport().then(setBioSupport);
+  }, [open, profile, uid]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -220,6 +258,243 @@ export function AccountSettingsSheet({
           <HelpCircle className="w-4 h-4" />
           Open Payment Coach &amp; Stripe Checkout
         </button>
+      </div>
+
+      {/* App Open Lock (Biometrics & 4-Digit PIN) */}
+      <div className="pt-4 border-t border-white/15 space-y-3">
+        <div>
+          <h3 className="font-display text-sm font-bold text-white flex items-center gap-2">
+            <Fingerprint className="w-4 h-4 text-[#FACC15]" />
+            App Open Lock (Biometrics &amp; PIN)
+          </h3>
+          <p className="text-xs text-white/75 mt-0.5 leading-relaxed">
+            Require{' '}
+            {bioSupport.available ? `${bioSupport.label} or a 4-digit PIN` : 'a 4-digit PIN'} when
+            opening PET411. Status:{' '}
+            <span className="font-semibold text-white">
+              {appLockCfg?.enabled
+                ? appLockCfg.biometricEnabled && bioSupport.available
+                  ? `On (${bioSupport.label} + PIN)`
+                  : 'On (4-digit PIN)'
+                : 'Off'}
+            </span>
+          </p>
+        </div>
+
+        {editingAppPin ? (
+          <div className="rounded-2xl bg-white/8 border border-white/15 p-3.5 space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="space-y-1">
+                <label htmlFor="app-open-pin" className="block text-xs font-semibold text-white/80">
+                  New 4-Digit PIN *
+                </label>
+                <input
+                  id="app-open-pin"
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={4}
+                  value={pinDraft}
+                  onChange={(e) => {
+                    setPinDraft(e.target.value.replace(/\D/g, '').slice(0, 4));
+                    setAppLockErr('');
+                  }}
+                  placeholder="••••"
+                  className="w-full min-h-[48px] px-3.5 rounded-xl border border-white/25 text-center text-lg tracking-[0.4em] font-mono-num"
+                />
+              </div>
+              <div className="space-y-1">
+                <label htmlFor="app-open-pin-confirm" className="block text-xs font-semibold text-white/80">
+                  Confirm 4-Digit PIN *
+                </label>
+                <input
+                  id="app-open-pin-confirm"
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={4}
+                  value={pinConfirm}
+                  onChange={(e) => {
+                    setPinConfirm(e.target.value.replace(/\D/g, '').slice(0, 4));
+                    setAppLockErr('');
+                  }}
+                  placeholder="••••"
+                  className="w-full min-h-[48px] px-3.5 rounded-xl border border-white/25 text-center text-lg tracking-[0.4em] font-mono-num"
+                />
+              </div>
+            </div>
+
+            {bioSupport.available && (
+              <label className="flex items-center gap-2.5 min-h-[44px] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={wantBiometrics}
+                  onChange={(e) => setWantBiometrics(e.target.checked)}
+                  className="w-5 h-5 accent-[#FACC15]"
+                />
+                <span className="text-xs font-semibold text-white">
+                  Enable {bioSupport.label} to unlock faster
+                </span>
+              </label>
+            )}
+
+            {appLockErr && (
+              <p className="text-xs font-semibold text-red-300" role="alert">
+                {appLockErr}
+              </p>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  setAppLockErr('');
+                  setAppLockMsg('');
+                  if (!/^\d{4}$/.test(pinDraft)) {
+                    setAppLockErr('Please enter a 4-digit numeric PIN.');
+                    return;
+                  }
+                  if (pinDraft !== pinConfirm) {
+                    setAppLockErr('PINs do not match. Please enter the same 4 digits twice.');
+                    return;
+                  }
+                  const savedCfg = await saveAppLockPin(
+                    uid,
+                    pinDraft,
+                    bioSupport.available && wantBiometrics,
+                  );
+                  setAppLockCfg(savedCfg);
+                  setEditingAppPin(false);
+                  setPinDraft('');
+                  setPinConfirm('');
+                  setAppLockMsg(
+                    savedCfg.biometricEnabled
+                      ? `App Open Lock enabled with ${bioSupport.label} & 4-digit PIN.`
+                      : 'App Open Lock enabled with your 4-digit PIN.',
+                  );
+                }}
+                className="min-h-[48px] px-4 rounded-xl bg-[#FACC15] text-[#111111] text-xs font-extrabold hover:bg-[#FDE047]"
+              >
+                Save App Lock
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingAppPin(false);
+                  setPinDraft('');
+                  setPinConfirm('');
+                  setAppLockErr('');
+                }}
+                className="min-h-[48px] px-4 rounded-xl border border-white/25 text-white text-xs font-bold hover:bg-white/10"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => {
+                setEditingAppPin(true);
+                setAppLockMsg('');
+                setAppLockErr('');
+                setConfirmDisableLock(false);
+              }}
+              className="min-h-[48px] px-4 rounded-xl text-xs font-extrabold bg-[#FACC15] text-[#111111] hover:bg-[#FDE047] inline-flex items-center gap-1.5 transition-colors"
+            >
+              <Fingerprint className="w-4 h-4" />
+              {appLockCfg?.enabled ? 'Change App PIN' : 'Set Biometrics / PIN Lock'}
+            </button>
+
+            {appLockCfg?.enabled && bioSupport.available && (
+              <button
+                type="button"
+                onClick={async () => {
+                  setAppLockErr('');
+                  setAppLockMsg('');
+                  if (!appLockCfg.biometricEnabled) {
+                    const check = await promptBiometricUnlock(uid, 'Confirm biometrics to enable fast unlock');
+                    if (!check.ok) {
+                      setAppLockErr(check.error || 'Biometrics not confirmed.');
+                      return;
+                    }
+                  }
+                  const updated = updateAppLockBiometricToggle(uid, !appLockCfg.biometricEnabled);
+                  if (updated) {
+                    setAppLockCfg(updated);
+                    setAppLockMsg(
+                      updated.biometricEnabled
+                        ? `${bioSupport.label} enabled for opening PET411.`
+                        : 'Biometrics paused. 4-digit App PIN remains active.',
+                    );
+                  }
+                }}
+                className="min-h-[48px] px-4 rounded-xl text-xs font-bold text-white border border-white/25 bg-white/8 hover:bg-white/15 inline-flex items-center gap-1.5 transition-colors"
+              >
+                <Fingerprint className="w-3.5 h-3.5 text-[#FACC15]" />
+                {appLockCfg.biometricEnabled ? 'Disable Biometrics' : 'Enable Biometrics'}
+              </button>
+            )}
+
+            {appLockCfg?.enabled && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onLockAppNow();
+                }}
+                className="min-h-[48px] px-4 rounded-xl text-xs font-bold text-white border border-white/25 bg-white/8 hover:bg-white/15 inline-flex items-center gap-1.5 transition-colors"
+              >
+                <Lock className="w-3.5 h-3.5 text-[#FACC15]" />
+                Lock App Now
+              </button>
+            )}
+
+            {appLockCfg?.enabled && !confirmDisableLock && (
+              <button
+                type="button"
+                onClick={() => setConfirmDisableLock(true)}
+                className="min-h-[48px] px-4 rounded-xl text-xs font-bold text-red-300 border border-red-400/35 hover:bg-red-500/15 transition-colors"
+              >
+                Turn Off Lock
+              </button>
+            )}
+
+            {appLockCfg?.enabled && confirmDisableLock && (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    disableAppLock(uid);
+                    setAppLockCfg(null);
+                    setConfirmDisableLock(false);
+                    setAppLockMsg('App Open Lock turned off.');
+                  }}
+                  className="min-h-[44px] px-3.5 rounded-xl bg-red-600 text-white text-xs font-bold"
+                >
+                  Confirm Turn Off
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmDisableLock(false)}
+                  className="min-h-[44px] px-3 rounded-xl border border-white/25 text-white text-xs font-bold"
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {appLockMsg && (
+          <p className="text-xs font-semibold text-emerald-300" role="status">
+            {appLockMsg}
+          </p>
+        )}
+        {!editingAppPin && appLockErr && (
+          <p className="text-xs font-semibold text-red-300" role="alert">
+            {appLockErr}
+          </p>
+        )}
       </div>
 
       {/* Adult-Only Medical Lock Settings */}

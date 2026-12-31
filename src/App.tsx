@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { AdultGateModal, AdultLockedPanel } from './components/AdultGateModal';
+import { AppLockScreen } from './components/AppLockScreen';
 import { AuthGate } from './components/AuthGate';
 import { closeTopmostBottomSheet } from './components/BottomSheet';
 import { HomeScreen } from './components/HomeScreen';
@@ -52,6 +53,8 @@ import { useNetworkStatus } from './hooks/useNetworkStatus';
 import { usePet411Data } from './hooks/usePet411Data';
 import { usePetAiSubscription } from './hooks/usePetAiSubscription';
 import { hasAdultPin } from './lib/adultLock';
+import { syncAndroidHomeWidget } from './lib/androidWidget';
+import { isAppLockEnabled } from './lib/appLock';
 import { getPetWallpaperStyle } from './lib/petWallpaper';
 import {
   POPULAR_PET_CATALOG,
@@ -93,6 +96,9 @@ export default function App() {
   const [accountSheetOpen, setAccountSheetOpen] = useState(false);
   const [paymentCoachOpen, setPaymentCoachOpen] = useState(false);
   const [exitToastVisible, setExitToastVisible] = useState(false);
+  const [appLocked, setAppLocked] = useState(false);
+  const lockedCheckedUidRef = useRef<string | null>(null);
+  const backgroundedAtRef = useRef<number | null>(null);
 
   // Per-tab scroll position memory so navigating back restores exactly where the user was
   const scrollPositionsRef = useRef<Partial<Record<AppTab, number>>>({});
@@ -126,11 +132,42 @@ export default function App() {
     return () => window.removeEventListener('pointerdown', onPointerDown);
   }, []);
 
-  // Refresh PIN status & always lock Adult Mode on user change / sign-out
+  // Refresh PIN status, lock Adult Mode, & engage App Open Lock on launch/user change
   useEffect(() => {
     setAdultUnlocked(false);
-    setPinConfigured(data.user ? hasAdultPin(data.user.uid) : false);
+    const currentUid = data.user?.uid ?? null;
+    setPinConfigured(currentUid ? hasAdultPin(currentUid) : false);
+    if (currentUid) {
+      if (lockedCheckedUidRef.current !== currentUid) {
+        lockedCheckedUidRef.current = currentUid;
+        setAppLocked(isAppLockEnabled(currentUid));
+      }
+    } else {
+      lockedCheckedUidRef.current = null;
+      setAppLocked(false);
+    }
   }, [data.user]);
+
+  // Re-lock PET411 automatically when returning from background after >30 seconds
+  useEffect(() => {
+    const currentUid = data.user?.uid;
+    if (!currentUid) return;
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        backgroundedAtRef.current = Date.now();
+      } else if (document.visibilityState === 'visible') {
+        const bgAt = backgroundedAtRef.current;
+        backgroundedAtRef.current = null;
+        if (bgAt && Date.now() - bgAt > 30_000 && isAppLockEnabled(currentUid)) {
+          setAppLocked(true);
+        }
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => document.removeEventListener('visibilitychange', handleVisibility);
+  }, [data.user?.uid]);
 
   // Automatic inactivity lock so handing the phone back to a child stays safe
   useEffect(() => {
@@ -283,6 +320,33 @@ export default function App() {
     },
   });
 
+  // Keep the native Android Home Screen Widget synced with the active pet & next care item
+  useEffect(() => {
+    const pet = data.activePet;
+    if (!pet) {
+      syncAndroidHomeWidget({
+        petName: 'PET411 Pet Care',
+        subtitle: 'Daily feeding, care & reminders',
+        nextCare: 'Tap to add your pet and start daily care tracking',
+      });
+      return;
+    }
+    const petTasks = data.groomingTasks
+      .filter((t) => t.petId === pet.id)
+      .sort((a, b) => a.nextDueDate.localeCompare(b.nextDueDate));
+    const nextTask = petTasks[0];
+    const speciesLabel = getSpeciesDisplayName(pet.species, pet.customSpecies);
+    const subtitle = pet.breed ? `${speciesLabel} · ${pet.breed}` : speciesLabel;
+    const nextCare = nextTask
+      ? `Up next: ${nextTask.title} (${nextTask.nextDueDate})`
+      : `Tap to open ${pet.name}'s Feeding & Meds widget`;
+    syncAndroidHomeWidget({
+      petName: pet.name,
+      subtitle,
+      nextCare,
+    });
+  }, [data.activePet, data.groomingTasks]);
+
   const openAddPet = (prefill?: PetProfilePrefill) => {
     setEditingPet(null);
     setPetPrefill(prefill ?? null);
@@ -353,19 +417,19 @@ export default function App() {
     );
   };
 
-  // Chrome handoff route when the installed Android APK opens ?mobileAuth=1&state=...
-  const mobileAuthState = useMemo(() => {
+  // Chrome handoff route when the installed Android APK opens ?mobileAuth=1&nonce=...
+  const mobileAuthNonce = useMemo(() => {
     if (typeof window === 'undefined') return '';
     const params = new URLSearchParams(window.location.search);
     if (params.get('mobileAuth') === '1') {
-      const state = params.get('state')?.trim() || '';
-      if (/^[a-f0-9]{32,96}$/i.test(state)) return state;
+      const nonce = (params.get('nonce') || params.get('state') || '').trim();
+      if (/^[a-f0-9]{16,96}$/i.test(nonce)) return nonce;
     }
     return '';
   }, []);
 
-  if (mobileAuthState) {
-    return <MobileAuthBridge state={mobileAuthState} />;
+  if (mobileAuthNonce) {
+    return <MobileAuthBridge nonce={mobileAuthNonce} />;
   }
 
   // Boot spinner while checking Firebase Auth state
@@ -385,9 +449,24 @@ export default function App() {
     return (
       <AuthGate
         onSignIn={data.signInWithGoogle}
+        onSignInWithEmail={data.signInWithEmail}
+        onSignUpWithEmail={data.signUpWithEmail}
+        onResetPassword={data.resetPasswordForEmail}
         authError={data.authError}
         awaitingBrowserAuth={data.awaitingBrowserAuth}
         onCancelSignIn={data.cancelMobileSignIn}
+      />
+    );
+  }
+
+  // App Open Lock (Biometrics & 4-digit PIN) gate
+  if (appLocked && isAppLockEnabled(data.user.uid)) {
+    return (
+      <AppLockScreen
+        uid={data.user.uid}
+        userDisplayName={data.profile?.displayName || data.user.displayName || undefined}
+        onUnlocked={() => setAppLocked(false)}
+        onSignOut={data.signOutUser}
       />
     );
   }
@@ -1030,6 +1109,7 @@ export default function App() {
           <AccountSettingsSheet
             open={accountSheetOpen}
             onClose={() => setAccountSheetOpen(false)}
+            uid={data.user.uid}
             profile={data.profile}
             activePet={data.activePet}
             billing={petAiSub.billing}
@@ -1038,6 +1118,7 @@ export default function App() {
             onOpenPaymentCoach={() => setPaymentCoachOpen(true)}
             onManageAdultPin={handleManageAdultPin}
             onLockAdultMode={handleLockAdultMode}
+            onLockAppNow={() => setAppLocked(true)}
             onUpdateProfile={data.updateUserProfile}
             onSignOut={data.signOutUser}
           />
