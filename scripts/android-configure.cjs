@@ -583,6 +583,284 @@ public class Pet411BiometricPlugin extends Plugin {
 );
 
 fs.writeFileSync(
+  path.join(javaPkgDir, 'Pet411PhotoPickerPlugin.java'),
+  `package com.pet411.app;
+
+import android.app.Activity;
+import android.content.ClipData;
+import android.content.ContentResolver;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.ImageDecoder;
+import android.net.Uri;
+import android.os.Build;
+import android.provider.MediaStore;
+import android.util.Base64;
+import androidx.activity.result.ActivityResult;
+import com.getcapacitor.JSArray;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.ActivityCallback;
+import com.getcapacitor.annotation.CapacitorPlugin;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.List;
+
+@CapacitorPlugin(name = "Pet411PhotoPicker")
+public class Pet411PhotoPickerPlugin extends Plugin {
+    private static final int ALBUM_TARGET_BYTES = 52000;
+    private static final int PROFILE_TARGET_BYTES = 75000;
+    private static final int HARD_MAX_BYTES = 115000;
+
+    @PluginMethod
+    public void pickPhotos(PluginCall call) {
+        boolean allowMultiple = Boolean.TRUE.equals(call.getBoolean("allowMultiple", false));
+        int requestedMax = call.getInt("maxCount", allowMultiple ? 6 : 1);
+        int maxCount = Math.max(1, Math.min(8, requestedMax));
+
+        Intent intent;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent = new Intent(MediaStore.ACTION_PICK_IMAGES);
+            intent.setType("image/*");
+            if (allowMultiple && maxCount > 1) {
+                int systemMax = MediaStore.getPickImagesMaxLimit();
+                int boundedMax = Math.max(2, Math.min(maxCount, systemMax));
+                intent.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, boundedMax);
+            }
+            if (intent.resolveActivity(getContext().getPackageManager()) == null) {
+                intent = createDocumentPickerIntent(allowMultiple);
+            }
+        } else {
+            intent = createDocumentPickerIntent(allowMultiple);
+        }
+
+        try {
+            startActivityForResult(call, intent, "handlePickResult");
+        } catch (Exception ex) {
+            try {
+                startActivityForResult(call, createDocumentPickerIntent(allowMultiple), "handlePickResult");
+            } catch (Exception fallbackEx) {
+                call.reject(
+                    fallbackEx.getMessage() != null
+                        ? fallbackEx.getMessage()
+                        : "Could not open Android photo gallery."
+                );
+            }
+        }
+    }
+
+    private Intent createDocumentPickerIntent(boolean allowMultiple) {
+        Intent fallback = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        fallback.addCategory(Intent.CATEGORY_OPENABLE);
+        fallback.setType("image/*");
+        fallback.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        if (allowMultiple) {
+            fallback.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        }
+        return fallback;
+    }
+
+    @ActivityCallback
+    private void handlePickResult(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+
+        if (result == null || result.getResultCode() != Activity.RESULT_OK || result.getData() == null) {
+            JSObject cancelled = new JSObject();
+            cancelled.put("cancelled", true);
+            cancelled.put("photos", new JSArray());
+            call.resolve(cancelled);
+            return;
+        }
+
+        final boolean fitAlbum = Boolean.TRUE.equals(call.getBoolean("fitAlbum", true));
+        Intent data = result.getData();
+        List<Uri> uris = new ArrayList<>();
+        ClipData clipData = data.getClipData();
+        if (clipData != null && clipData.getItemCount() > 0) {
+            int count = Math.min(clipData.getItemCount(), 8);
+            for (int i = 0; i < count; i++) {
+                Uri itemUri = clipData.getItemAt(i).getUri();
+                if (itemUri != null) uris.add(itemUri);
+            }
+        } else if (data.getData() != null) {
+            uris.add(data.getData());
+        }
+
+        if (uris.isEmpty()) {
+            JSObject empty = new JSObject();
+            empty.put("cancelled", true);
+            empty.put("photos", new JSArray());
+            call.resolve(empty);
+            return;
+        }
+
+        final ContentResolver resolver = getContext().getContentResolver();
+        new Thread(() -> {
+            JSArray photosArray = new JSArray();
+            int index = 1;
+            for (Uri uri : uris) {
+                try {
+                    JSObject encoded = decodeAndCompressUri(resolver, uri, index, fitAlbum);
+                    if (encoded != null) {
+                        photosArray.put(encoded);
+                        index++;
+                    }
+                } catch (Exception ignored) {
+                    // Skip unreadable image and continue with remaining selected photos
+                }
+            }
+            JSObject response = new JSObject();
+            response.put("cancelled", false);
+            response.put("photos", photosArray);
+            call.resolve(response);
+        }).start();
+    }
+
+    private JSObject decodeAndCompressUri(
+        ContentResolver resolver,
+        Uri uri,
+        int index,
+        boolean fitAlbum
+    ) throws Exception {
+        Bitmap decoded = decodeScaledBitmap(resolver, uri, 640);
+        if (decoded == null) return null;
+
+        try {
+            int targetBytes = fitAlbum ? ALBUM_TARGET_BYTES : PROFILE_TARGET_BYTES;
+            int[] maxDims = fitAlbum
+                ? new int[] { 480, 400, 320, 240 }
+                : new int[] { 520, 440, 340, 260 };
+            int[] qualities = new int[] { 78, 68, 56, 44, 34, 26 };
+            byte[] bestBytes = null;
+
+            for (int maxDim : maxDims) {
+                Bitmap resized = fitAlbum
+                    ? cropSquareToFitAlbum(decoded, maxDim)
+                    : scaleDownWithWhiteBackdrop(decoded, maxDim);
+                try {
+                    for (int q : qualities) {
+                        ByteArrayOutputStream out = new ByteArrayOutputStream();
+                        resized.compress(Bitmap.CompressFormat.JPEG, q, out);
+                        byte[] candidate = out.toByteArray();
+                        bestBytes = candidate;
+                        if (candidate.length > 0 && candidate.length <= targetBytes) {
+                            break;
+                        }
+                    }
+                } finally {
+                    resized.recycle();
+                }
+                if (bestBytes != null && bestBytes.length > 0 && bestBytes.length <= targetBytes) {
+                    break;
+                }
+            }
+
+            if (bestBytes == null || bestBytes.length == 0 || bestBytes.length > HARD_MAX_BYTES) {
+                return null;
+            }
+
+            String base64 = Base64.encodeToString(bestBytes, Base64.NO_WRAP);
+            JSObject item = new JSObject();
+            item.put("dataUrl", "data:image/jpeg;base64," + base64);
+            item.put("mimeType", "image/jpeg");
+            item.put("sizeBytes", bestBytes.length);
+            item.put("originalBytes", bestBytes.length);
+            item.put("name", "pet_photo_" + System.currentTimeMillis() + "_" + index + ".jpg");
+            return item;
+        } finally {
+            decoded.recycle();
+        }
+    }
+
+    private Bitmap decodeScaledBitmap(ContentResolver resolver, Uri uri, int targetMaxDim) throws Exception {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            ImageDecoder.Source source = ImageDecoder.createSource(resolver, uri);
+            return ImageDecoder.decodeBitmap(source, (decoder, info, src) -> {
+                decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+                int w = info.getSize().getWidth();
+                int h = info.getSize().getHeight();
+                if (w > 0 && h > 0) {
+                    float scale = Math.min(1f, (float) targetMaxDim / Math.max(w, h));
+                    int outW = Math.max(1, Math.round(w * scale));
+                    int outH = Math.max(1, Math.round(h * scale));
+                    decoder.setTargetSize(outW, outH);
+                }
+            });
+        }
+
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        try (InputStream boundsStream = resolver.openInputStream(uri)) {
+            if (boundsStream == null) return null;
+            BitmapFactory.decodeStream(boundsStream, null, bounds);
+        }
+
+        int sampleSize = 1;
+        int maxSide = Math.max(bounds.outWidth, bounds.outHeight);
+        while (maxSide / (sampleSize * 2) >= targetMaxDim) {
+            sampleSize *= 2;
+        }
+
+        BitmapFactory.Options decodeOpts = new BitmapFactory.Options();
+        decodeOpts.inSampleSize = sampleSize;
+        try (InputStream decodeStream = resolver.openInputStream(uri)) {
+            if (decodeStream == null) return null;
+            return BitmapFactory.decodeStream(decodeStream, null, decodeOpts);
+        }
+    }
+
+    private Bitmap cropSquareToFitAlbum(Bitmap source, int targetSize) {
+        int srcW = Math.max(1, source.getWidth());
+        int srcH = Math.max(1, source.getHeight());
+        int side = Math.min(srcW, srcH);
+        int cropX = Math.max(0, (srcW - side) / 2);
+        // Slight upper bias (30%) keeps pet ears and faces framed neatly in the album tile
+        int cropY = Math.max(0, Math.round((srcH - side) * 0.30f));
+
+        Bitmap cropped = Bitmap.createBitmap(source, cropX, cropY, side, side);
+        Bitmap out = Bitmap.createBitmap(targetSize, targetSize, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(out);
+        canvas.drawColor(Color.WHITE);
+        Bitmap scaled = Bitmap.createScaledBitmap(cropped, targetSize, targetSize, true);
+        canvas.drawBitmap(scaled, 0f, 0f, null);
+        if (scaled != cropped) {
+            scaled.recycle();
+        }
+        if (cropped != source) {
+            cropped.recycle();
+        }
+        return out;
+    }
+
+    private Bitmap scaleDownWithWhiteBackdrop(Bitmap source, int maxDim) {
+        int srcW = Math.max(1, source.getWidth());
+        int srcH = Math.max(1, source.getHeight());
+        float scale = Math.min(1f, (float) maxDim / Math.max(srcW, srcH));
+        int outW = Math.max(1, Math.round(srcW * scale));
+        int outH = Math.max(1, Math.round(srcH * scale));
+
+        Bitmap out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(out);
+        canvas.drawColor(Color.WHITE);
+        Bitmap scaled = Bitmap.createScaledBitmap(source, outW, outH, true);
+        canvas.drawBitmap(scaled, 0f, 0f, null);
+        if (scaled != source) {
+            scaled.recycle();
+        }
+        return out;
+    }
+}
+`,
+  'utf8',
+);
+
+fs.writeFileSync(
   path.join(javaPkgDir, 'MainActivity.java'),
   `package com.pet411.app;
 
@@ -602,6 +880,7 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(Pet411WidgetPlugin.class);
         registerPlugin(Pet411BiometricPlugin.class);
+        registerPlugin(Pet411PhotoPickerPlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
 

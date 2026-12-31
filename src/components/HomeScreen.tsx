@@ -33,6 +33,7 @@ import {
   formatTime12h,
   getTodayIso,
 } from '../lib/dateUtils';
+import type { NativePickedPhoto } from '../lib/nativePhotoPicker';
 import {
   getAdaptiveQuickTiles,
   getSpeciesDisplayName,
@@ -74,7 +75,7 @@ interface HomeScreenProps {
   onSavePetPhoto: (
     petId: string,
     kind: PetPhotoKind,
-    file: File | Blob,
+    file: File | Blob | NativePickedPhoto,
     caption?: string,
   ) => Promise<{ id: string; originalBytes: number; sizeBytes: number }>;
   onDeletePetPhoto: (photoId: string) => Promise<void>;

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Camera, Lock, Trash2, Upload } from 'lucide-react';
 import { authedApiFetch } from '../lib/aiAuthFetch';
 import { generateSafeId } from '../lib/dateUtils';
@@ -8,6 +8,11 @@ import {
   isSupportedImageFile,
   saveMediaFile,
 } from '../lib/mediaVault';
+import {
+  nativePhotoToFile,
+  pickNativeAndroidPhotos,
+  type NativePickedPhoto,
+} from '../lib/nativePhotoPicker';
 import { SPECIES_LIST, SPECIES_THEMES } from '../lib/speciesThemes';
 import {
   FIELD_LIMITS,
@@ -68,7 +73,7 @@ export function PetProfileSheet({
   const [uploadedFile, setUploadedFile] = useState<File | null>(null);
   const [uploadedPreviewUrl, setUploadedPreviewUrl] = useState('');
   const [pendingCloudPhoto, setPendingCloudPhoto] = useState<PendingCloudPhoto | null>(null);
-  const uploadInputId = 'pet411-profile-photo-upload';
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
@@ -129,6 +134,35 @@ export function PetProfileSheet({
     }
   };
 
+  const applyNativePhoto = async (photo: NativePickedPhoto) => {
+    setUploadingPhoto(true);
+    setErrorMsg('');
+    try {
+      const localId = generateSafeId('petimg');
+      const fileObj = nativePhotoToFile(photo);
+      setUploadedPreviewUrl(photo.dataUrl);
+      try {
+        await saveMediaFile(localId, fileObj, fileObj.name, photo.mimeType);
+      } catch {
+        // Non-blocking local cache write
+      }
+      setUploadedFile(fileObj);
+      setPhotoLocalId(localId);
+      setPhotoUrl('');
+      setPendingCloudPhoto({
+        id: localId,
+        dataUrl: photo.dataUrl,
+        mimeType: photo.mimeType,
+        sizeBytes: photo.sizeBytes,
+      });
+      setIdSummary(`Photo ready & resized for cloud sync (${formatBytes(photo.sizeBytes)})`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not prepare that photo right now.');
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
+
   const processPhotoFile = async (file: File) => {
     if (!isSupportedImageFile(file)) {
       setErrorMsg('Please select an image file (JPG, PNG, or WebP).');
@@ -137,10 +171,17 @@ export function PetProfileSheet({
     setUploadingPhoto(true);
     setErrorMsg('');
     try {
-      const compressed = await compressImageForCloudSync(file);
+      const compressed = await compressImageForCloudSync(file, {
+        maxDimension: 520,
+        targetBytes: 68_000,
+      });
       const localId = generateSafeId('petimg');
       setUploadedPreviewUrl(compressed.dataUrl);
-      await saveMediaFile(localId, compressed.file, compressed.file.name, compressed.mimeType);
+      try {
+        await saveMediaFile(localId, compressed.file, compressed.file.name, compressed.mimeType);
+      } catch {
+        // Non-blocking local cache write
+      }
       setUploadedFile(compressed.file);
       setPhotoLocalId(localId);
       setPhotoUrl('');
@@ -152,7 +193,7 @@ export function PetProfileSheet({
       });
       setIdSummary(
         compressed.originalBytes > compressed.sizeBytes + 1024
-          ? `Photo ready & cloud-synced (${formatBytes(compressed.originalBytes)} → ${formatBytes(compressed.sizeBytes)})`
+          ? `Photo ready & resized (${formatBytes(compressed.originalBytes)} → ${formatBytes(compressed.sizeBytes)})`
           : `Photo ready & cloud-synced (${formatBytes(compressed.sizeBytes)})`,
       );
     } catch (err) {
@@ -162,11 +203,37 @@ export function PetProfileSheet({
     }
   };
 
+  const handleUploadButtonClick = async () => {
+    if (uploadingPhoto) return;
+    setErrorMsg('');
+    try {
+      const nativePhotos = await pickNativeAndroidPhotos({
+        allowMultiple: false,
+        maxCount: 1,
+        fitAlbum: false,
+      });
+      if (nativePhotos !== null) {
+        if (nativePhotos.length > 0) {
+          await applyNativePhoto(nativePhotos[0]);
+        }
+        return;
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not open gallery.');
+      return;
+    }
+    fileInputRef.current?.click();
+  };
+
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.currentTarget.files?.[0];
-    e.currentTarget.value = '';
+    const inputEl = e.currentTarget;
+    const file = inputEl.files?.[0];
     if (!file) return;
-    await processPhotoFile(file);
+    try {
+      await processPhotoFile(file);
+    } finally {
+      inputEl.value = '';
+    }
   };
 
   const handleIdentifyUploadedPhoto = async () => {
@@ -359,15 +426,15 @@ export function PetProfileSheet({
                 <Camera className="w-3.5 h-3.5" />
                 Take Photo
               </button>
-              <label
-                htmlFor={uploadInputId}
-                className={`min-h-[40px] px-3 py-1.5 rounded-xl bg-white/12 text-white text-xs font-bold border border-white/25 inline-flex items-center gap-1.5 cursor-pointer hover:bg-white/20 transition-colors ${
-                  uploadingPhoto ? 'opacity-60 pointer-events-none' : ''
-                }`}
+              <button
+                type="button"
+                disabled={uploadingPhoto}
+                onClick={() => void handleUploadButtonClick()}
+                className="min-h-[40px] px-3 py-1.5 rounded-xl bg-white/12 text-white text-xs font-bold border border-white/25 inline-flex items-center gap-1.5 hover:bg-white/20 transition-colors disabled:opacity-60"
               >
                 <Upload className="w-3.5 h-3.5 text-[#FACC15]" />
-                {uploadingPhoto ? 'Minimizing...' : 'Upload Photo'}
-              </label>
+                {uploadingPhoto ? 'Resizing...' : 'Upload Photo'}
+              </button>
               {uploadedFile && (
                 <button
                   type="button"
@@ -396,7 +463,7 @@ export function PetProfileSheet({
               )}
             </div>
             <input
-              id={uploadInputId}
+              ref={fileInputRef}
               type="file"
               accept="image/*"
               onChange={handlePhotoUpload}

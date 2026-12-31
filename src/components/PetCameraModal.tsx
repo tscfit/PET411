@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Camera, Check, RefreshCw, SwitchCamera, Upload, X } from 'lucide-react';
+import { nativePhotoToFile, pickNativeAndroidPhotos } from '../lib/nativePhotoPicker';
 
 interface PetCameraModalProps {
   open: boolean;
@@ -17,7 +18,7 @@ export function PetCameraModal({
   onClose,
   onCapture,
 }: PetCameraModalProps) {
-  const uploadInputId = 'pet411-camera-gallery-upload';
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
 
@@ -160,9 +161,36 @@ export function PetCameraModal({
     );
   };
 
+  const handlePickUpload = async () => {
+    if (saving) return;
+    try {
+      const nativePhotos = await pickNativeAndroidPhotos({
+        allowMultiple: false,
+        maxCount: 1,
+        fitAlbum: true,
+      });
+      if (nativePhotos !== null) {
+        if (nativePhotos.length > 0) {
+          setSaving(true);
+          try {
+            stopStream();
+            await onCapture(nativePhotoToFile(nativePhotos[0]));
+            onClose();
+          } finally {
+            setSaving(false);
+          }
+        }
+        return;
+      }
+    } catch {
+      // Fall back to standard file picker
+    }
+    fileInputRef.current?.click();
+  };
+
   const handleDirectUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.currentTarget.files?.[0];
-    e.currentTarget.value = '';
+    const inputEl = e.currentTarget;
+    const file = inputEl.files?.[0];
     if (!file || saving) return;
     setSaving(true);
     try {
@@ -170,6 +198,7 @@ export function PetCameraModal({
       await onCapture(file);
       onClose();
     } finally {
+      inputEl.value = '';
       setSaving(false);
     }
   };
@@ -208,7 +237,7 @@ export function PetCameraModal({
       aria-label={title}
     >
       <input
-        id={uploadInputId}
+        ref={fileInputRef}
         type="file"
         accept="image/*"
         onChange={handleDirectUpload}
@@ -258,13 +287,15 @@ export function PetCameraModal({
                   <RefreshCw className="w-3.5 h-3.5" />
                   Try Camera Again
                 </button>
-                <label
-                  htmlFor={uploadInputId}
-                  className="min-h-[44px] px-4 rounded-xl bg-[#FACC15] hover:bg-[#FDE047] text-[#111111] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void handlePickUpload()}
+                  className="min-h-[44px] px-4 rounded-xl bg-[#FACC15] hover:bg-[#FDE047] text-[#111111] text-xs font-extrabold inline-flex items-center gap-1.5 disabled:opacity-60"
                 >
                   <Upload className="w-3.5 h-3.5" />
                   {saving ? 'Uploading...' : 'Upload Photo Instead'}
-                </label>
+                </button>
               </div>
             </div>
           ) : (
@@ -331,13 +362,15 @@ export function PetCameraModal({
                 Take Photo
               </button>
 
-              <label
-                htmlFor={uploadInputId}
-                className="min-h-[48px] px-3.5 rounded-2xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void handlePickUpload()}
+                className="min-h-[48px] px-3.5 rounded-2xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors disabled:opacity-60"
               >
                 <Upload className="w-4 h-4 text-[#FACC15]" />
                 Upload
-              </label>
+              </button>
             </div>
           )}
         </div>

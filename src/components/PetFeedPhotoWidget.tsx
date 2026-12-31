@@ -24,6 +24,10 @@ import {
   isSupportedImageFile,
   minimizeStoredMediaFile,
 } from '../lib/mediaVault';
+import {
+  pickNativeAndroidPhotos,
+  type NativePickedPhoto,
+} from '../lib/nativePhotoPicker';
 import { getSpeciesDisplayName, getSpeciesTheme } from '../lib/speciesThemes';
 import type {
   DoseLog,
@@ -163,12 +167,29 @@ interface PetFeedPhotoWidgetProps {
   onSavePetPhoto: (
     petId: string,
     kind: PetPhotoKind,
-    file: File | Blob,
+    file: File | Blob | NativePickedPhoto,
     caption?: string,
   ) => Promise<{ id: string; originalBytes: number; sizeBytes: number }>;
   onDeletePetPhoto: (photoId: string) => Promise<void>;
   onRequestAdultUnlock: () => void;
   onOpenMeds: () => void;
+}
+
+function formatPhotoUploadError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : '';
+  if (!raw) return 'Could not add photo right now. Please try again.';
+  if (raw.startsWith('{') && raw.includes('"error"')) {
+    try {
+      const parsed = JSON.parse(raw) as { error?: string };
+      if (parsed.error?.toLowerCase().includes('permission')) {
+        return 'Cloud sync blocked — please sign out and sign back in with Google.';
+      }
+      if (parsed.error) return parsed.error;
+    } catch {
+      // fall through
+    }
+  }
+  return raw;
 }
 
 export function PetFeedPhotoWidget({
@@ -183,7 +204,7 @@ export function PetFeedPhotoWidget({
   onRequestAdultUnlock,
   onOpenMeds,
 }: PetFeedPhotoWidgetProps) {
-  const uploadInputId = 'pet411-album-photo-upload';
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const theme = getSpeciesTheme(pet.species);
   const speciesLabel = getSpeciesDisplayName(pet.species, pet.customSpecies);
   const todayIso = getTodayIso();
@@ -397,8 +418,8 @@ export function PetFeedPhotoWidget({
     }
   };
 
-  const addPhotoFiles = async (files: File[]) => {
-    if (files.length === 0) return;
+  const addPhotoSources = async (sources: Array<File | NativePickedPhoto>) => {
+    if (sources.length === 0) return;
     setUploadingPhoto(true);
     setPhotoError('');
     setPhotoNotice('');
@@ -406,44 +427,84 @@ export function PetFeedPhotoWidget({
     let addedCount = 0;
     let totalBefore = 0;
     let totalAfter = 0;
+    let failedCount = 0;
+    let lastError = '';
 
     try {
-      for (const rawFile of files) {
-        if (!isSupportedImageFile(rawFile)) {
-          setPhotoError('Please choose JPG, PNG, WebP, or mobile camera photos.');
+      for (const item of sources) {
+        if (item instanceof File && !isSupportedImageFile(item)) {
+          failedCount += 1;
+          lastError = 'Please choose JPG, PNG, WebP, or mobile camera photos.';
           continue;
         }
-        // Compress & sync each photo to Firestore so it appears on both browser and Android APK
-        const saved = await onSavePetPhoto(pet.id, 'album', rawFile, pet.name);
-        addedCount += 1;
-        totalBefore += saved.originalBytes;
-        totalAfter += saved.sizeBytes;
+        try {
+          // Auto-resize to fit album frame & sync to Firestore across browser and Android APK
+          const saved = await onSavePetPhoto(pet.id, 'album', item, pet.name);
+          addedCount += 1;
+          totalBefore += saved.originalBytes;
+          totalAfter += saved.sizeBytes;
+        } catch (itemErr) {
+          failedCount += 1;
+          lastError = formatPhotoUploadError(itemErr);
+        }
       }
 
       if (addedCount > 0) {
         jumpToNewestRef.current = true;
         const savedText =
           totalBefore > totalAfter + 1024
-            ? ` · ${formatBytes(totalBefore)} → ${formatBytes(totalAfter)}`
-            : ` · ${formatBytes(totalAfter)}`;
+            ? ` · Resized ${formatBytes(totalBefore)} → ${formatBytes(totalAfter)}`
+            : ` · Fit to album (${formatBytes(totalAfter)})`;
         setPhotoNotice(
           addedCount === 1
-            ? `Saved & synced to ${pet.name}’s Cloud Album${savedText}`
-            : `Synced ${addedCount} photos to ${pet.name}’s Cloud Album${savedText}`,
+            ? `Saved to ${pet.name}’s Album${savedText}`
+            : `Saved ${addedCount} photos to ${pet.name}’s Album${savedText}`,
         );
       }
+      if (failedCount > 0 && addedCount === 0) {
+        setPhotoError(lastError || 'Could not add that photo right now.');
+      } else if (failedCount > 0) {
+        setPhotoError(`${failedCount} photo${failedCount === 1 ? '' : 's'} could not be read.`);
+      }
     } catch (err) {
-      setPhotoError(err instanceof Error ? err.message : 'Could not add photo right now.');
+      setPhotoError(formatPhotoUploadError(err));
     } finally {
       setUploadingPhoto(false);
     }
   };
 
+  const handleUploadButtonClick = async () => {
+    if (uploadingPhoto) return;
+    setPhotoError('');
+    try {
+      const nativePhotos = await pickNativeAndroidPhotos({
+        allowMultiple: true,
+        maxCount: 6,
+        fitAlbum: true,
+      });
+      if (nativePhotos !== null) {
+        if (nativePhotos.length > 0) {
+          await addPhotoSources(nativePhotos);
+        }
+        return;
+      }
+    } catch (err) {
+      setPhotoError(formatPhotoUploadError(err));
+      return;
+    }
+    fileInputRef.current?.click();
+  };
+
   const handleUploadInputChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.currentTarget.files ? Array.from(e.currentTarget.files) : [];
-    e.currentTarget.value = '';
+    const inputEl = e.currentTarget;
+    const files = inputEl.files ? Array.from(inputEl.files) : [];
     if (files.length === 0) return;
-    await addPhotoFiles(files);
+    try {
+      await addPhotoSources(files);
+    } finally {
+      // Clear input AFTER reading files so Android Chrome/WebView never invalidates file handles mid-read
+      inputEl.value = '';
+    }
   };
 
   const handleDeleteAlbumPhoto = async (localId: string) => {
@@ -621,9 +682,9 @@ export function PetFeedPhotoWidget({
       aria-label={`${pet.name} photo album, feed countdown, and medication schedule widget`}
       className="bg-[#111111] text-white rounded-3xl p-4 sm:p-5 border-2 border-[#111111] grid grid-cols-1 md:grid-cols-12 gap-4 sm:gap-5 items-stretch"
     >
-      {/* Shared native file input (sr-only, never display:none so every browser & mobile picker works reliably) */}
+      {/* Shared native file input (triggered via ref on browsers; native Android Photo Picker used on APK) */}
       <input
-        id={uploadInputId}
+        ref={fileInputRef}
         type="file"
         accept="image/*"
         multiple
@@ -696,15 +757,15 @@ export function PetFeedPhotoWidget({
               <Camera className="w-3.5 h-3.5" />
               {uploadingPhoto ? 'Saving...' : 'Take Photo'}
             </button>
-            <label
-              htmlFor={uploadInputId}
-              className={`min-h-[40px] px-3 rounded-xl bg-black/80 text-white border border-white/30 text-xs font-bold inline-flex items-center gap-1.5 hover:bg-black transition-colors whitespace-nowrap cursor-pointer ${
-                uploadingPhoto ? 'opacity-60 pointer-events-none' : ''
-              }`}
+            <button
+              type="button"
+              disabled={uploadingPhoto}
+              onClick={() => void handleUploadButtonClick()}
+              className="min-h-[40px] px-3 rounded-xl bg-black/80 text-white border border-white/30 text-xs font-bold inline-flex items-center gap-1.5 hover:bg-black transition-colors whitespace-nowrap disabled:opacity-60"
             >
               <Upload className="w-3.5 h-3.5 text-[#FACC15]" />
-              {uploadingPhoto ? 'Saving...' : 'Upload'}
-            </label>
+              {uploadingPhoto ? 'Resizing...' : 'Upload'}
+            </button>
           </div>
 
           {(photoNotice || photoError) && (
@@ -976,15 +1037,15 @@ export function PetFeedPhotoWidget({
                 <Camera className="w-4 h-4" />
                 Take Photo
               </button>
-              <label
-                htmlFor={uploadInputId}
-                className={`min-h-[42px] px-3.5 rounded-xl bg-white/12 hover:bg-white/20 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
-                  uploadingPhoto ? 'opacity-60 pointer-events-none' : ''
-                }`}
+              <button
+                type="button"
+                disabled={uploadingPhoto}
+                onClick={() => void handleUploadButtonClick()}
+                className="min-h-[42px] px-3.5 rounded-xl bg-white/12 hover:bg-white/20 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors disabled:opacity-60"
               >
                 <Upload className="w-4 h-4 text-[#FACC15]" />
-                {uploadingPhoto ? 'Minimizing...' : 'Upload Photos'}
-              </label>
+                {uploadingPhoto ? 'Resizing...' : 'Upload Photos'}
+              </button>
             </div>
           </div>
 
@@ -1146,9 +1207,9 @@ export function PetFeedPhotoWidget({
       <PetCameraModal
         open={cameraOpen}
         title={`Take a Photo of ${pet.name}`}
-        subtitle="Captured photos are minimized automatically and added to your Pet Album"
+        subtitle="Captured photos are auto-resized to fit the album and synced to your account"
         onClose={() => setCameraOpen(false)}
-        onCapture={(file) => addPhotoFiles([file])}
+        onCapture={(file) => addPhotoSources([file])}
       />
     </section>
   );

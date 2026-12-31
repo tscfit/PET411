@@ -30,11 +30,13 @@ import { addDaysToIso, generateSafeId, getTodayIso } from '../lib/dateUtils';
 import {
   clearCloudMediaCache,
   compressImageForCloudSync,
+  dataUrlToBlob,
   deleteMediaFile,
   getMediaFile,
   hydrateCloudMedia,
   saveMediaFile,
 } from '../lib/mediaVault';
+import type { NativePickedPhoto } from '../lib/nativePhotoPicker';
 import {
   closeExternalAuthBrowser,
   createDirectMobileAuthSession,
@@ -734,16 +736,59 @@ export function usePet411Data() {
     async (
       petId: string,
       kind: PetPhotoKind,
-      file: File | Blob,
+      source: File | Blob | NativePickedPhoto,
       caption = '',
     ): Promise<{ id: string; originalBytes: number; sizeBytes: number }> => {
       if (!uid) throw new Error('Not signed in');
-      const compressed = await compressImageForCloudSync(file);
       const photoId = generateSafeId(kind === 'profile' ? 'petimg' : 'reel');
       const path = `users/${uid}/petPhotos/${photoId}`;
 
-      await saveMediaFile(photoId, compressed.file, compressed.file.name, compressed.mimeType);
-      hydrateCloudMedia(photoId, compressed.dataUrl, compressed.mimeType);
+      let dataUrl: string;
+      let mimeType: 'image/jpeg' | 'image/webp' | 'image/png';
+      let sizeBytes: number;
+      let originalBytes: number;
+      let localBlob: Blob;
+      let fileName: string;
+
+      if (!(source instanceof Blob)) {
+        const cleanDataUrl =
+          typeof source?.dataUrl === 'string' ? source.dataUrl.replace(/\s+/g, '') : '';
+        if (
+          cleanDataUrl.length < 24 ||
+          cleanDataUrl.length > FIELD_LIMITS.photoDataUrl ||
+          !/^data:image\/(jpeg|webp|png);base64,[A-Za-z0-9+/=]+$/.test(cleanDataUrl)
+        ) {
+          throw new Error('Could not optimize this photo for cloud sync. Please try another picture.');
+        }
+        dataUrl = cleanDataUrl;
+        mimeType =
+          source.mimeType === 'image/webp' || source.mimeType === 'image/png'
+            ? source.mimeType
+            : 'image/jpeg';
+        localBlob = dataUrlToBlob(cleanDataUrl, mimeType);
+        sizeBytes = clampNum(source.sizeBytes || localBlob.size, 1, FIELD_LIMITS.maxCloudPhotoBytes);
+        originalBytes = source.originalBytes || sizeBytes;
+        fileName = source.name || `${photoId}.jpg`;
+      } else {
+        const compressed = await compressImageForCloudSync(source, {
+          fitSquare: kind === 'album',
+          maxDimension: kind === 'album' ? 480 : 520,
+          targetBytes: kind === 'album' ? 48_000 : 72_000,
+        });
+        dataUrl = compressed.dataUrl;
+        mimeType = compressed.mimeType;
+        sizeBytes = clampNum(compressed.sizeBytes, 1, FIELD_LIMITS.maxCloudPhotoBytes);
+        originalBytes = compressed.originalBytes;
+        localBlob = compressed.file;
+        fileName = compressed.file.name;
+      }
+
+      hydrateCloudMedia(photoId, dataUrl, mimeType);
+      try {
+        await saveMediaFile(photoId, localBlob, fileName, mimeType);
+      } catch {
+        // Non-blocking local cache write: Firestore cloud sync still proceeds
+      }
 
       try {
         const batch = writeBatch(db);
@@ -760,9 +805,9 @@ export function usePet411Data() {
           ownerId: uid,
           petId,
           kind,
-          dataUrl: compressed.dataUrl,
-          mimeType: compressed.mimeType,
-          sizeBytes: clampNum(compressed.sizeBytes, 1, FIELD_LIMITS.maxCloudPhotoBytes),
+          dataUrl,
+          mimeType,
+          sizeBytes,
           caption: clampStr(caption, FIELD_LIMITS.photoCaption),
           createdAt: serverTimestamp(),
         });
@@ -770,8 +815,8 @@ export function usePet411Data() {
         await batch.commit();
         return {
           id: photoId,
-          originalBytes: compressed.originalBytes,
-          sizeBytes: compressed.sizeBytes,
+          originalBytes,
+          sizeBytes,
         };
       } catch (error) {
         handleFirestoreError(error, OperationType.CREATE, path);

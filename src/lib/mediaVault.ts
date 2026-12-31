@@ -100,7 +100,7 @@ function readBlobAsDataUrl(blob: Blob): Promise<string> {
   });
 }
 
-function dataUrlToBlob(dataUrl: string, fallbackMime: string): Blob {
+export function dataUrlToBlob(dataUrl: string, fallbackMime = 'image/jpeg'): Blob {
   const parts = dataUrl.split(',');
   const mimeMatch = parts[0]?.match(/:(.*?);/);
   const mime = mimeMatch?.[1] || fallbackMime;
@@ -295,6 +295,8 @@ export async function compressImageForCloudSync(
     fileName?: string;
     maxDimension?: number;
     maxDataUrlChars?: number;
+    targetBytes?: number;
+    fitSquare?: boolean;
   },
 ): Promise<CloudCompressedPhoto> {
   const originalBytes = file.size;
@@ -304,35 +306,111 @@ export async function compressImageForCloudSync(
 
   const rawName = options?.fileName || (file instanceof File ? file.name : `pet_photo_${Date.now()}.jpg`);
   const cleanBaseName = rawName.replace(/\.[^.]+$/, '') || 'pet_photo';
+  const fitSquare = Boolean(options?.fitSquare);
   const maxDataUrlChars = Math.min(172_000, options?.maxDataUrlChars ?? 162_000);
+  const targetBinaryBytes = Math.min(
+    125_000,
+    options?.targetBytes ?? (fitSquare ? 52_000 : 75_000),
+  );
   const maxBinaryBytes = 140_000;
-  const maxDimStart = options?.maxDimension ?? 560;
+  const maxDimStart = options?.maxDimension ?? (fitSquare ? 480 : 520);
   let objectUrl: string | null = null;
+  let bitmapSource: ImageBitmap | null = null;
+  let drawSource: CanvasImageSource | null = null;
+  let naturalW = 0;
+  let naturalH = 0;
 
   try {
-    objectUrl = URL.createObjectURL(file);
-    const img = await decodeImage(objectUrl);
-    const naturalW = img.naturalWidth || img.width;
-    const naturalH = img.naturalHeight || img.height;
+    // Stage 1: Memory-safe createImageBitmap with resizeWidth so 12MP–200MP phone shots never OOM
+    if (typeof createImageBitmap === 'function') {
+      try {
+        bitmapSource = await createImageBitmap(file, {
+          resizeWidth: 960,
+          resizeQuality: 'medium',
+        });
+        naturalW = bitmapSource.width;
+        naturalH = bitmapSource.height;
+        drawSource = bitmapSource;
+      } catch {
+        try {
+          bitmapSource = await createImageBitmap(file);
+          naturalW = bitmapSource.width;
+          naturalH = bitmapSource.height;
+          drawSource = bitmapSource;
+        } catch {
+          bitmapSource = null;
+        }
+      }
+    }
 
-    if (naturalW > 0 && naturalH > 0) {
+    // Stage 2: Object URL decode
+    if (!drawSource) {
+      try {
+        objectUrl = URL.createObjectURL(file);
+        const img = await decodeImage(objectUrl, 15000);
+        naturalW = img.naturalWidth || img.width;
+        naturalH = img.naturalHeight || img.height;
+        drawSource = img;
+      } catch {
+        drawSource = null;
+      }
+    }
+
+    // Stage 3: FileReader Data URL decode (handles Android content:// files that fail createObjectURL)
+    if (!drawSource) {
+      try {
+        const fallbackSrc = await readBlobAsDataUrl(file);
+        if (fallbackSrc) {
+          const img = await decodeImage(fallbackSrc, 15000);
+          naturalW = img.naturalWidth || img.width;
+          naturalH = img.naturalHeight || img.height;
+          drawSource = img;
+        }
+      } catch {
+        drawSource = null;
+      }
+    }
+
+    if (drawSource && naturalW > 0 && naturalH > 0) {
       const canvas = document.createElement('canvas');
       const ctx = canvas.getContext('2d');
       if (ctx) {
         const outMime = 'image/jpeg' as const;
-        const dimSteps = [maxDimStart, 460, 380, 300, 240];
-        const qualitySteps = [0.8, 0.7, 0.6, 0.5, 0.4, 0.32];
+        const dimSteps = fitSquare
+          ? [maxDimStart, 400, 320, 240, 180]
+          : [maxDimStart, 440, 360, 280, 200];
+        const qualitySteps = [0.78, 0.68, 0.56, 0.44, 0.34, 0.24];
+        let fallbackValid: CloudCompressedPhoto | null = null;
 
         for (const maxDim of dimSteps) {
-          const scale = Math.min(1, maxDim / Math.max(naturalW, naturalH));
-          const curW = Math.max(1, Math.round(naturalW * scale));
-          const curH = Math.max(1, Math.round(naturalH * scale));
+          let curW: number;
+          let curH: number;
+          let srcX = 0;
+          let srcY = 0;
+          let srcW = naturalW;
+          let srcH = naturalH;
+
+          if (fitSquare) {
+            // Automatically center-crop (upper 30% bias so pet ears/face stay framed) & resize to fit album
+            const side = Math.min(naturalW, naturalH);
+            srcW = side;
+            srcH = side;
+            srcX = Math.max(0, Math.round((naturalW - side) / 2));
+            srcY = Math.max(0, Math.round((naturalH - side) * 0.3));
+            curW = Math.min(maxDim, side);
+            curH = Math.min(maxDim, side);
+          } else {
+            const scale = Math.min(1, maxDim / Math.max(naturalW, naturalH));
+            curW = Math.max(1, Math.round(naturalW * scale));
+            curH = Math.max(1, Math.round(naturalH * scale));
+          }
+
           canvas.width = curW;
           canvas.height = curH;
           ctx.clearRect(0, 0, curW, curH);
           ctx.fillStyle = '#FFFFFF';
           ctx.fillRect(0, 0, curW, curH);
-          ctx.drawImage(img, 0, 0, curW, curH);
+          ctx.drawImage(drawSource, srcX, srcY, srcW, srcH, 0, 0, curW, curH);
 
           for (const q of qualitySteps) {
             const candidateUrl = canvas.toDataURL(outMime, q);
@@ -340,24 +418,36 @@ export async function compressImageForCloudSync(
             if (!CLOUD_DATA_URL_RE.test(candidateUrl)) continue;
             const candidateBlob = dataUrlToBlob(candidateUrl, outMime);
             if (candidateBlob.size >= 1 && candidateBlob.size <= maxBinaryBytes) {
-              const compressedFile = new File([candidateBlob], `${cleanBaseName}.jpg`, {
-                type: outMime,
-              });
-              return {
-                file: compressedFile,
+              const result: CloudCompressedPhoto = {
+                file: new File([candidateBlob], `${cleanBaseName}.jpg`, { type: outMime }),
                 dataUrl: candidateUrl,
                 mimeType: outMime,
                 originalBytes,
                 sizeBytes: candidateBlob.size,
               };
+              fallbackValid = result;
+              if (candidateBlob.size <= targetBinaryBytes) {
+                return result;
+              }
             }
           }
+        }
+
+        if (fallbackValid) {
+          return fallbackValid;
         }
       }
     }
   } catch {
     // Fall through to raw check if already tiny and valid
   } finally {
+    if (bitmapSource) {
+      try {
+        bitmapSource.close();
+      } catch {
+        // ignore close error
+      }
+    }
     if (objectUrl) {
       try {
         URL.revokeObjectURL(objectUrl);
