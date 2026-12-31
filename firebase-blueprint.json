@@ -1,0 +1,218 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account profile and app preferences for a PET411 owner.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "emergencyPhone": { "type": "string", "maxLength": 40 },
+        "activePetId": { "type": "string", "maxLength": 128 },
+        "seededDemo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "displayName", "email", "emergencyPhone", "activePetId", "seededDemo", "createdAt", "updatedAt"]
+    },
+    "Pet": {
+      "title": "Pet",
+      "description": "Multi-species pet profile driving dynamic app theming and care schedules.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "species": { "type": "string", "enum": ["dog", "cat", "bird", "reptile", "fish", "rabbit", "horse", "custom"] },
+        "customSpecies": { "type": "string", "maxLength": 60 },
+        "gender": { "type": "string", "enum": ["boy", "girl", "unspecified"] },
+        "breed": { "type": "string", "maxLength": 80 },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "photoLocalId": { "type": "string", "maxLength": 128 },
+        "birthday": { "type": "string", "maxLength": 10, "pattern": "^(|\\d{4}-\\d{2}-\\d{2})$" },
+        "microchipId": { "type": "string", "maxLength": 64 },
+        "weight": { "type": "number" },
+        "weightUnit": { "type": "string", "enum": ["kg", "lb"] },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "species", "customSpecies", "breed", "photoUrl", "photoLocalId", "birthday", "microchipId", "weight", "weightUnit", "notes", "createdAt", "updatedAt"]
+    },
+    "Medication": {
+      "title": "Medication",
+      "description": "Prescription schedule and reminder settings for a specific pet.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "petId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "dosage": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "frequency": { "type": "string", "enum": ["once_daily", "twice_daily", "every_8h", "weekly", "monthly", "as_needed"] },
+        "doseTimes": { "type": "array" },
+        "startDate": { "type": "string", "maxLength": 10, "pattern": "^(|\\d{4}-\\d{2}-\\d{2})$" },
+        "endDate": { "type": "string", "maxLength": 10, "pattern": "^(|\\d{4}-\\d{2}-\\d{2})$" },
+        "prescribingVet": { "type": "string", "maxLength": 120 },
+        "instructions": { "type": "string", "maxLength": 500 },
+        "remindersEnabled": { "type": "boolean" },
+        "active": { "type": "boolean" },
+        "lastGivenAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "petId", "name", "dosage", "frequency", "doseTimes", "startDate", "endDate", "prescribingVet", "instructions", "remindersEnabled", "active", "lastGivenAt", "createdAt", "updatedAt"]
+    },
+    "DoseLog": {
+      "title": "DoseLog",
+      "description": "Immutable history entry logged when a medication dose is marked as given.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "petId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "medicationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "medicationName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "dosage": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "scheduledSlot": { "type": "string", "maxLength": 20 },
+        "givenDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "givenAtIso": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "petId", "medicationId", "medicationName", "dosage", "scheduledSlot", "givenDate", "givenAtIso", "notes", "createdAt"]
+    },
+    "GroomingTask": {
+      "title": "GroomingTask",
+      "description": "Recurring grooming or habitat maintenance schedule with countdown tracking.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "petId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "enum": ["bath", "nails", "brushing", "habitat", "ears_teeth", "hoof_coat", "other"] },
+        "intervalDays": { "type": "number" },
+        "nextDueDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "lastCompletedDate": { "type": "string", "maxLength": 10, "pattern": "^(|\\d{4}-\\d{2}-\\d{2})$" },
+        "remindersEnabled": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "petId", "title", "category", "intervalDays", "nextDueDate", "lastCompletedDate", "remindersEnabled", "notes", "createdAt", "updatedAt"]
+    },
+    "GroomingLog": {
+      "title": "GroomingLog",
+      "description": "Completion history entry for a grooming or habitat care task.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "petId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "taskId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "taskTitle": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "enum": ["bath", "nails", "brushing", "habitat", "ears_teeth", "hoof_coat", "other"] },
+        "completedDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "petId", "taskId", "taskTitle", "category", "completedDate", "notes", "createdAt"]
+    },
+    "VetAppointment": {
+      "title": "VetAppointment",
+      "description": "Upcoming or completed veterinary visit with reminder toggle.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "petId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "clinicName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "vetName": { "type": "string", "maxLength": 100 },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "time": { "type": "string", "maxLength": 10 },
+        "status": { "type": "string", "enum": ["upcoming", "completed", "cancelled"] },
+        "remindersEnabled": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "petId", "title", "clinicName", "vetName", "date", "time", "status", "remindersEnabled", "notes", "createdAt", "updatedAt"]
+    },
+    "VetContact": {
+      "title": "VetContact",
+      "description": "Primary vet, specialist, or 24/7 emergency clinic contact.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clinicName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "doctorName": { "type": "string", "maxLength": 100 },
+        "phone": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 120 },
+        "address": { "type": "string", "maxLength": 240 },
+        "hours": { "type": "string", "maxLength": 120 },
+        "isEmergency": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "clinicName", "doctorName", "phone", "email", "address", "hours", "isEmergency", "notes", "createdAt", "updatedAt"]
+    },
+    "MedicalRecord": {
+      "title": "MedicalRecord",
+      "description": "Vaccination, prescription, lab result, or document metadata with optional local attachment reference.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "petId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "category": { "type": "string", "enum": ["vaccination", "prescription", "lab_result", "invoice", "exam_photo", "other"] },
+        "recordDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "nextDueDate": { "type": "string", "maxLength": 10, "pattern": "^(|\\d{4}-\\d{2}-\\d{2})$" },
+        "clinicName": { "type": "string", "maxLength": 120 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "attachmentLocalId": { "type": "string", "maxLength": 128 },
+        "attachmentName": { "type": "string", "maxLength": 160 },
+        "attachmentMime": { "type": "string", "maxLength": 80 },
+        "attachmentSize": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "petId", "title", "category", "recordDate", "nextDueDate", "clinicName", "notes", "attachmentLocalId", "attachmentName", "attachmentMime", "attachmentSize", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private owner profile document; strictly owner-accessible."
+    },
+    "/users/{userId}/pets/{petId}": {
+      "schema": { "$ref": "#/entities/Pet" },
+      "description": "Pets belonging to the authenticated user."
+    },
+    "/users/{userId}/medications/{medId}": {
+      "schema": { "$ref": "#/entities/Medication" },
+      "description": "Medication schedules belonging to the user's pets."
+    },
+    "/users/{userId}/doseLogs/{logId}": {
+      "schema": { "$ref": "#/entities/DoseLog" },
+      "description": "Immutable medication dose administration history."
+    },
+    "/users/{userId}/groomingTasks/{taskId}": {
+      "schema": { "$ref": "#/entities/GroomingTask" },
+      "description": "Recurring grooming and habitat care tasks."
+    },
+    "/users/{userId}/groomingLogs/{logId}": {
+      "schema": { "$ref": "#/entities/GroomingLog" },
+      "description": "Immutable grooming completion history."
+    },
+    "/users/{userId}/vetAppointments/{apptId}": {
+      "schema": { "$ref": "#/entities/VetAppointment" },
+      "description": "Scheduled and completed veterinary visits."
+    },
+    "/users/{userId}/vetContacts/{contactId}": {
+      "schema": { "$ref": "#/entities/VetContact" },
+      "description": "Saved primary vet and 24/7 emergency clinic contacts."
+    },
+    "/users/{userId}/medicalRecords/{recordId}": {
+      "schema": { "$ref": "#/entities/MedicalRecord" },
+      "description": "Vaccinations, prescriptions, lab summaries, and medical document records."
+    }
+  }
+}

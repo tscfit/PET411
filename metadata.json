@@ -1,0 +1,6 @@
+{
+  "name": "PET411",
+  "description": "Mobile-first multi-species pet care companion for medications, grooming schedules, vet appointments, medical records, and cloud sync.",
+  "requestFramePermissions": ["camera", "microphone", "geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

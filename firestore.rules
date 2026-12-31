@@ -1,0 +1,521 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: default-deny everything unless explicitly allowed
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Hardened Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isDateOrEmpty(val) {
+      return val is string && val.size() <= 10 && val.matches('^(|\\d{4}-\\d{2}-\\d{2})$');
+    }
+
+    function isRequiredDate(val) {
+      return val is string && val.size() == 10 && val.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function userProfileExists(userId) {
+      return existsAfter(/databases/$(database)/documents/users/$(userId));
+    }
+
+    function petExists(userId, petId) {
+      return isValidId(petId) && existsAfter(/databases/$(database)/documents/users/$(userId)/pets/$(petId));
+    }
+
+    function medicationExists(userId, medId) {
+      return isValidId(medId) && existsAfter(/databases/$(database)/documents/users/$(userId)/medications/$(medId));
+    }
+
+    // --- Validation Blueprints (Aligned verbatim with firebase-blueprint.json) ---
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+        'ownerId', 'displayName', 'email', 'emergencyPhone', 'activePetId', 'seededDemo', 'createdAt', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'ownerId', 'displayName', 'email', 'emergencyPhone', 'activePetId', 'seededDemo', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.ownerId)
+      && data.ownerId == request.auth.uid
+      && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+      && data.email is string && data.email.size() <= 160
+      && data.emergencyPhone is string && data.emergencyPhone.size() <= 40
+      && data.activePetId is string && data.activePetId.size() <= 128
+      && data.seededDemo is bool
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidPet(data) {
+      return data.keys().hasAll([
+        'ownerId', 'name', 'species', 'customSpecies', 'breed', 'photoUrl', 'photoLocalId',
+        'birthday', 'microchipId', 'weight', 'weightUnit', 'notes', 'createdAt', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'ownerId', 'name', 'species', 'customSpecies', 'gender', 'breed', 'photoUrl', 'photoLocalId',
+        'birthday', 'microchipId', 'weight', 'weightUnit', 'notes', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.ownerId)
+      && data.ownerId == request.auth.uid
+      && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+      && data.species in ['dog', 'cat', 'bird', 'reptile', 'fish', 'rabbit', 'horse', 'custom']
+      && data.customSpecies is string && data.customSpecies.size() <= 60
+      && (!('gender' in data) || data.gender in ['boy', 'girl', 'unspecified'])
+      && data.breed is string && data.breed.size() <= 80
+      && data.photoUrl is string && data.photoUrl.size() <= 500
+      && data.photoLocalId is string && data.photoLocalId.size() <= 128
+      && isDateOrEmpty(data.birthday)
+      && data.microchipId is string && data.microchipId.size() <= 64
+      && data.weight is number && data.weight >= 0 && data.weight <= 2000
+      && data.weightUnit in ['kg', 'lb']
+      && data.notes is string && data.notes.size() <= 1000
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidDoseTimes(listVal) {
+      return listVal is list
+        && listVal.size() <= 6
+        && (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() <= 10));
+    }
+
+    function isValidMedication(data) {
+      return data.keys().hasAll([
+        'ownerId', 'petId', 'name', 'dosage', 'frequency', 'doseTimes',
+        'startDate', 'endDate', 'prescribingVet', 'instructions',
+        'remindersEnabled', 'active', 'lastGivenAt', 'createdAt', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'ownerId', 'petId', 'name', 'dosage', 'frequency', 'doseTimes',
+        'startDate', 'endDate', 'prescribingVet', 'instructions',
+        'remindersEnabled', 'active', 'lastGivenAt', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.ownerId)
+      && data.ownerId == request.auth.uid
+      && isValidId(data.petId)
+      && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+      && data.dosage is string && data.dosage.size() >= 1 && data.dosage.size() <= 80
+      && data.frequency in ['once_daily', 'twice_daily', 'every_8h', 'weekly', 'monthly', 'as_needed']
+      && isValidDoseTimes(data.doseTimes)
+      && isDateOrEmpty(data.startDate)
+      && isDateOrEmpty(data.endDate)
+      && data.prescribingVet is string && data.prescribingVet.size() <= 120
+      && data.instructions is string && data.instructions.size() <= 500
+      && data.remindersEnabled is bool
+      && data.active is bool
+      && data.lastGivenAt is string && data.lastGivenAt.size() <= 40
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidDoseLog(data) {
+      return data.keys().hasAll([
+        'ownerId', 'petId', 'medicationId', 'medicationName', 'dosage',
+        'scheduledSlot', 'givenDate', 'givenAtIso', 'notes', 'createdAt'
+      ]) && data.keys().hasOnly([
+        'ownerId', 'petId', 'medicationId', 'medicationName', 'dosage',
+        'scheduledSlot', 'givenDate', 'givenAtIso', 'notes', 'createdAt'
+      ])
+      && isValidId(data.ownerId)
+      && data.ownerId == request.auth.uid
+      && isValidId(data.petId)
+      && isValidId(data.medicationId)
+      && data.medicationName is string && data.medicationName.size() >= 1 && data.medicationName.size() <= 120
+      && data.dosage is string && data.dosage.size() >= 1 && data.dosage.size() <= 80
+      && data.scheduledSlot is string && data.scheduledSlot.size() <= 20
+      && isRequiredDate(data.givenDate)
+      && data.givenAtIso is string && data.givenAtIso.size() >= 1 && data.givenAtIso.size() <= 40
+      && data.notes is string && data.notes.size() <= 300
+      && data.createdAt is timestamp;
+    }
+
+    function isValidGroomingTask(data) {
+      return data.keys().hasAll([
+        'ownerId', 'petId', 'title', 'category', 'intervalDays',
+        'nextDueDate', 'lastCompletedDate', 'remindersEnabled', 'notes', 'createdAt', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'ownerId', 'petId', 'title', 'category', 'intervalDays',
+        'nextDueDate', 'lastCompletedDate', 'remindersEnabled', 'notes', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.ownerId)
+      && data.ownerId == request.auth.uid
+      && isValidId(data.petId)
+      && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+      && data.category in ['bath', 'nails', 'brushing', 'habitat', 'ears_teeth', 'hoof_coat', 'other']
+      && data.intervalDays is number && data.intervalDays >= 1 && data.intervalDays <= 365
+      && isRequiredDate(data.nextDueDate)
+      && isDateOrEmpty(data.lastCompletedDate)
+      && data.remindersEnabled is bool
+      && data.notes is string && data.notes.size() <= 500
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidGroomingLog(data) {
+      return data.keys().hasAll([
+        'ownerId', 'petId', 'taskId', 'taskTitle', 'category', 'completedDate', 'notes', 'createdAt'
+      ]) && data.keys().hasOnly([
+        'ownerId', 'petId', 'taskId', 'taskTitle', 'category', 'completedDate', 'notes', 'createdAt'
+      ])
+      && isValidId(data.ownerId)
+      && data.ownerId == request.auth.uid
+      && isValidId(data.petId)
+      && isValidId(data.taskId)
+      && data.taskTitle is string && data.taskTitle.size() >= 1 && data.taskTitle.size() <= 120
+      && data.category in ['bath', 'nails', 'brushing', 'habitat', 'ears_teeth', 'hoof_coat', 'other']
+      && isRequiredDate(data.completedDate)
+      && data.notes is string && data.notes.size() <= 300
+      && data.createdAt is timestamp;
+    }
+
+    function isValidVetAppointment(data) {
+      return data.keys().hasAll([
+        'ownerId', 'petId', 'title', 'clinicName', 'vetName',
+        'date', 'time', 'status', 'remindersEnabled', 'notes', 'createdAt', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'ownerId', 'petId', 'title', 'clinicName', 'vetName',
+        'date', 'time', 'status', 'remindersEnabled', 'notes', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.ownerId)
+      && data.ownerId == request.auth.uid
+      && isValidId(data.petId)
+      && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+      && data.clinicName is string && data.clinicName.size() >= 1 && data.clinicName.size() <= 120
+      && data.vetName is string && data.vetName.size() <= 100
+      && isRequiredDate(data.date)
+      && data.time is string && data.time.size() <= 10
+      && data.status in ['upcoming', 'completed', 'cancelled']
+      && data.remindersEnabled is bool
+      && data.notes is string && data.notes.size() <= 600
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidVetContact(data) {
+      return data.keys().hasAll([
+        'ownerId', 'clinicName', 'doctorName', 'phone', 'email',
+        'address', 'hours', 'isEmergency', 'notes', 'createdAt', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'ownerId', 'clinicName', 'doctorName', 'phone', 'email',
+        'address', 'hours', 'isEmergency', 'notes', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.ownerId)
+      && data.ownerId == request.auth.uid
+      && data.clinicName is string && data.clinicName.size() >= 1 && data.clinicName.size() <= 120
+      && data.doctorName is string && data.doctorName.size() <= 100
+      && data.phone is string && data.phone.size() >= 1 && data.phone.size() <= 40
+      && data.email is string && data.email.size() <= 120
+      && data.address is string && data.address.size() <= 240
+      && data.hours is string && data.hours.size() <= 120
+      && data.isEmergency is bool
+      && data.notes is string && data.notes.size() <= 400
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidMedicalRecord(data) {
+      return data.keys().hasAll([
+        'ownerId', 'petId', 'title', 'category', 'recordDate', 'nextDueDate',
+        'clinicName', 'notes', 'attachmentLocalId', 'attachmentName',
+        'attachmentMime', 'attachmentSize', 'createdAt', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'ownerId', 'petId', 'title', 'category', 'recordDate', 'nextDueDate',
+        'clinicName', 'notes', 'attachmentLocalId', 'attachmentName',
+        'attachmentMime', 'attachmentSize', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.ownerId)
+      && data.ownerId == request.auth.uid
+      && isValidId(data.petId)
+      && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+      && data.category in ['vaccination', 'prescription', 'lab_result', 'invoice', 'exam_photo', 'other']
+      && isRequiredDate(data.recordDate)
+      && isDateOrEmpty(data.nextDueDate)
+      && data.clinicName is string && data.clinicName.size() <= 120
+      && data.notes is string && data.notes.size() <= 1000
+      && data.attachmentLocalId is string && data.attachmentLocalId.size() <= 128
+      && data.attachmentName is string && data.attachmentName.size() <= 160
+      && data.attachmentMime is string && data.attachmentMime.size() <= 80
+      && data.attachmentSize is number && data.attachmentSize >= 0 && data.attachmentSize <= 50000000
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+    match /users/{userId} {
+      // PII isolated strictly to the verified owner; list denied to prevent enumeration
+      allow get: if isVerifiedOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Update profile details
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'emergencyPhone', 'updatedAt'])
+          // Action: Switch active pet
+          || incoming().diff(existing()).affectedKeys().hasOnly(['activePetId', 'updatedAt'])
+          // Action: Mark demo seeded
+          || incoming().diff(existing()).affectedKeys().hasOnly(['seededDemo', 'activePetId', 'updatedAt'])
+        );
+
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId);
+
+      // 1. Pets
+      match /pets/{petId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(petId) && existing().ownerId == request.auth.uid;
+        allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(petId)
+          && isValidPet(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && userProfileExists(userId);
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(petId)
+          && isValidPet(incoming())
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Action: Edit pet profile
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'species', 'customSpecies', 'gender', 'breed', 'photoUrl', 'photoLocalId',
+              'birthday', 'microchipId', 'weight', 'weightUnit', 'notes', 'updatedAt'
+            ])
+          );
+
+        allow delete: if isVerifiedOwner(userId) && isValidId(petId) && existing().ownerId == request.auth.uid;
+      }
+
+      // 2. Medications
+      match /medications/{medId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(medId) && existing().ownerId == request.auth.uid;
+        allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(medId)
+          && isValidMedication(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && petExists(userId, incoming().petId);
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(medId)
+          && isValidMedication(incoming())
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().petId == existing().petId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Action: Mark dose given
+            incoming().diff(existing()).affectedKeys().hasOnly(['lastGivenAt', 'updatedAt'])
+            // Action: Toggle reminder or active state
+            || incoming().diff(existing()).affectedKeys().hasOnly(['remindersEnabled', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['active', 'updatedAt'])
+            // Action: Edit prescription schedule
+            || incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'dosage', 'frequency', 'doseTimes', 'startDate', 'endDate',
+              'prescribingVet', 'instructions', 'remindersEnabled', 'active', 'updatedAt'
+            ])
+          );
+
+        allow delete: if isVerifiedOwner(userId) && isValidId(medId) && existing().ownerId == request.auth.uid;
+      }
+
+      // 3. Medication Dose Logs (append-only, deletable for undo)
+      match /doseLogs/{logId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(logId) && existing().ownerId == request.auth.uid;
+        allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(logId)
+          && isValidDoseLog(incoming())
+          && incoming().createdAt == request.time
+          && petExists(userId, incoming().petId)
+          && medicationExists(userId, incoming().medicationId);
+
+        allow update: if false;
+        allow delete: if isVerifiedOwner(userId) && isValidId(logId) && existing().ownerId == request.auth.uid;
+      }
+
+      // 4. Grooming Tasks
+      match /groomingTasks/{taskId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(taskId) && existing().ownerId == request.auth.uid;
+        allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(taskId)
+          && isValidGroomingTask(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && petExists(userId, incoming().petId);
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(taskId)
+          && isValidGroomingTask(incoming())
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().petId == existing().petId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Action: Mark task complete and advance next due date
+            incoming().diff(existing()).affectedKeys().hasOnly(['lastCompletedDate', 'nextDueDate', 'updatedAt'])
+            // Action: Toggle reminder
+            || incoming().diff(existing()).affectedKeys().hasOnly(['remindersEnabled', 'updatedAt'])
+            // Action: Edit grooming task
+            || incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'category', 'intervalDays', 'nextDueDate', 'remindersEnabled', 'notes', 'updatedAt'
+            ])
+          );
+
+        allow delete: if isVerifiedOwner(userId) && isValidId(taskId) && existing().ownerId == request.auth.uid;
+      }
+
+      // 5. Grooming Completion Logs (append-only, deletable)
+      match /groomingLogs/{logId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(logId) && existing().ownerId == request.auth.uid;
+        allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(logId)
+          && isValidGroomingLog(incoming())
+          && incoming().createdAt == request.time
+          && petExists(userId, incoming().petId);
+
+        allow update: if false;
+        allow delete: if isVerifiedOwner(userId) && isValidId(logId) && existing().ownerId == request.auth.uid;
+      }
+
+      // 6. Vet Appointments (terminal state lock on completed/cancelled)
+      match /vetAppointments/{apptId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(apptId) && existing().ownerId == request.auth.uid;
+        allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(apptId)
+          && isValidVetAppointment(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && petExists(userId, incoming().petId);
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(apptId)
+          && isValidVetAppointment(incoming())
+          && existing().ownerId == request.auth.uid
+          && existing().status == 'upcoming'
+          && incoming().ownerId == existing().ownerId
+          && incoming().petId == existing().petId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Action: Transition appointment to completed or cancelled
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            // Action: Toggle reminder
+            || incoming().diff(existing()).affectedKeys().hasOnly(['remindersEnabled', 'updatedAt'])
+            // Action: Reschedule or edit appointment
+            || incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'clinicName', 'vetName', 'date', 'time', 'remindersEnabled', 'notes', 'updatedAt'
+            ])
+          );
+
+        allow delete: if isVerifiedOwner(userId) && isValidId(apptId) && existing().ownerId == request.auth.uid;
+      }
+
+      // 7. Vet & Emergency Contacts
+      match /vetContacts/{contactId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(contactId) && existing().ownerId == request.auth.uid;
+        allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(contactId)
+          && isValidVetContact(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && userProfileExists(userId);
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(contactId)
+          && isValidVetContact(incoming())
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Action: Update clinic contact details
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'clinicName', 'doctorName', 'phone', 'email', 'address', 'hours', 'isEmergency', 'notes', 'updatedAt'
+            ])
+          );
+
+        allow delete: if isVerifiedOwner(userId) && isValidId(contactId) && existing().ownerId == request.auth.uid;
+      }
+
+      // 8. Medical Records & Vaccinations
+      match /medicalRecords/{recordId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(recordId) && existing().ownerId == request.auth.uid;
+        allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(recordId)
+          && isValidMedicalRecord(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && petExists(userId, incoming().petId);
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(recordId)
+          && isValidMedicalRecord(incoming())
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().petId == existing().petId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Action: Edit medical record metadata or re-link local attachment
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'category', 'recordDate', 'nextDueDate', 'clinicName', 'notes',
+              'attachmentLocalId', 'attachmentName', 'attachmentMime', 'attachmentSize', 'updatedAt'
+            ])
+          );
+
+        allow delete: if isVerifiedOwner(userId) && isValidId(recordId) && existing().ownerId == request.auth.uid;
+      }
+    }
+  }
+}

@@ -1,0 +1,152 @@
+@import "tailwindcss";
+
+:root {
+  --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  --font-body: 'DM Sans', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+  /* PET411 Signature Yellow & Black Brand Tokens */
+  --brand-yellow: #FACC15;
+  --brand-yellow-bright: #FDE047;
+  --brand-yellow-soft: #FEF9C3;
+  --brand-black: #111111;
+
+  /* Dynamic Species Theme Tokens (harmonized inside the Yellow & Black brand family) */
+  --species-canvas: #FEFCE8;
+  --species-surface: #FFFFFF;
+  --species-surface-subtle: #FEF9C3;
+  --species-border: rgba(17, 17, 17, 0.14);
+  --species-accent: #111111;
+  --species-accent-hover: #262626;
+  --species-accent-soft: #FEF08A;
+  --species-accent-ink: #111111;
+  --species-secondary: #FACC15;
+  --species-ink: #111111;
+  --species-muted: #52524B;
+}
+
+@layer base {
+  html,
+  body {
+    font-family: var(--font-body);
+    color: var(--species-ink);
+    background-color: var(--species-canvas);
+    -webkit-tap-highlight-color: transparent;
+    overflow-x: clip;
+    min-height: 100dvh;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .font-mono-num {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Safe-area insets for vertical (portrait) AND horizontal (landscape) notches/cutouts in Android/iOS APKs */
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top);
+}
+
+.px-safe {
+  padding-left: max(0px, env(safe-area-inset-left));
+  padding-right: max(0px, env(safe-area-inset-right));
+}
+
+/* Adaptive horizontal (landscape) phone ergonomics so rotated screens keep generous reading height */
+@media (orientation: landscape) and (max-height: 540px) {
+  .landscape-compact-header {
+    height: 3.25rem !important;
+  }
+  .landscape-compact-nav {
+    height: 3.25rem !important;
+  }
+  .landscape-compact-nav-btn {
+    min-height: 40px !important;
+    padding-top: 2px;
+    padding-bottom: 2px;
+  }
+}
+
+/* Smooth theme & pet-adaptive wallpaper transition without layout thrashing */
+.theme-surface {
+  transition: background-color 320ms cubic-bezier(0.16, 1, 0.3, 1),
+              border-color 200ms cubic-bezier(0.16, 1, 0.3, 1),
+              color 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Hide scrollbars cleanly for horizontal pet switcher */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .theme-surface,
+  * {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
+
+/* Sleek Jet Black Edit & Settings Pop-ups (.pet411-dark-sheet) */
+.pet411-dark-sheet {
+  --species-ink: #ffffff;
+  --species-muted: #d4d4d8;
+  --species-surface: #1b1b1b;
+  --species-surface-subtle: #202020;
+  --species-border: rgba(255, 255, 255, 0.16);
+  --species-accent-soft: #222218;
+  --species-accent-ink: #facc15;
+  color-scheme: dark;
+}
+
+.pet411-dark-sheet input:not([type='checkbox']):not([type='radio']):not([type='file']),
+.pet411-dark-sheet textarea,
+.pet411-dark-sheet select {
+  background-color: #1e1e1e !important;
+  color: #ffffff !important;
+  border-color: rgba(255, 255, 255, 0.22) !important;
+}
+
+.pet411-dark-sheet input::placeholder,
+.pet411-dark-sheet textarea::placeholder {
+  color: rgba(255, 255, 255, 0.45) !important;
+}
+
+.pet411-dark-sheet input:focus,
+.pet411-dark-sheet textarea:focus,
+.pet411-dark-sheet select:focus {
+  border-color: #facc15 !important;
+}
+
+.pet411-dark-sheet button[type='submit'] {
+  background-color: #facc15 !important;
+  color: #111111 !important;
+  font-weight: 800 !important;
+}
+
+.pet411-dark-sheet button[type='submit']:hover {
+  background-color: #fde047 !important;
+}
+
+/* Keep explicit light highlight boxes (e.g. Payment Coach yellow card) dark-ink readable */
+.pet411-dark-sheet .bg-\[\#FEF9C3\],
+.pet411-dark-sheet .bg-\[\#FEFCE8\] {
+  color: #111111;
+}
+
