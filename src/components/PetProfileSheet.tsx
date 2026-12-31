@@ -3,13 +3,20 @@ import { Camera, Lock, Trash2, Upload } from 'lucide-react';
 import { authedApiFetch } from '../lib/aiAuthFetch';
 import { generateSafeId } from '../lib/dateUtils';
 import {
+  compressImageForCloudSync,
   formatBytes,
   isSupportedImageFile,
-  normalizeImageFile,
   saveMediaFile,
 } from '../lib/mediaVault';
 import { SPECIES_LIST, SPECIES_THEMES } from '../lib/speciesThemes';
-import { FIELD_LIMITS, type Pet, type PetGender, type PetSpecies, type WeightUnit } from '../types/pet411';
+import {
+  FIELD_LIMITS,
+  type PendingCloudPhoto,
+  type Pet,
+  type PetGender,
+  type PetSpecies,
+  type WeightUnit,
+} from '../types/pet411';
 import { BottomSheet } from './BottomSheet';
 import { PetCameraModal } from './PetCameraModal';
 import { PetAvatar, SpeciesEmblem } from './SpeciesEmblem';
@@ -26,7 +33,11 @@ interface PetProfileSheetProps {
   editingPet: Pet | null;
   prefill?: PetProfilePrefill | null;
   adultUnlocked: boolean;
-  onSave: (data: Omit<Pet, 'id' | 'ownerId'>, existingId?: string) => Promise<string>;
+  onSave: (
+    data: Omit<Pet, 'id' | 'ownerId'>,
+    existingId?: string,
+    pendingCloudPhoto?: PendingCloudPhoto | null,
+  ) => Promise<string>;
   onDelete?: (pet: Pet) => Promise<void>;
 }
 
@@ -56,6 +67,7 @@ export function PetProfileSheet({
   const [idSummary, setIdSummary] = useState('');
   const [uploadedFile, setUploadedFile] = useState<File | null>(null);
   const [uploadedPreviewUrl, setUploadedPreviewUrl] = useState('');
+  const [pendingCloudPhoto, setPendingCloudPhoto] = useState<PendingCloudPhoto | null>(null);
   const uploadInputId = 'pet411-profile-photo-upload';
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
@@ -71,6 +83,7 @@ export function PetProfileSheet({
     setIdSummary('');
     setUploadedFile(null);
     setUploadedPreviewUrl('');
+    setPendingCloudPhoto(null);
     setConfirmDelete(false);
     if (editingPet) {
       setName(editingPet.name);
@@ -124,20 +137,26 @@ export function PetProfileSheet({
     setUploadingPhoto(true);
     setErrorMsg('');
     try {
-      const minimized = await normalizeImageFile(file);
+      const compressed = await compressImageForCloudSync(file);
       const localId = generateSafeId('petimg');
-      setUploadedPreviewUrl(minimized.dataUrl);
-      await saveMediaFile(localId, minimized.file, minimized.file.name, minimized.mimeType);
-      setUploadedFile(minimized.file);
+      setUploadedPreviewUrl(compressed.dataUrl);
+      await saveMediaFile(localId, compressed.file, compressed.file.name, compressed.mimeType);
+      setUploadedFile(compressed.file);
       setPhotoLocalId(localId);
       setPhotoUrl('');
+      setPendingCloudPhoto({
+        id: localId,
+        dataUrl: compressed.dataUrl,
+        mimeType: compressed.mimeType,
+        sizeBytes: compressed.sizeBytes,
+      });
       setIdSummary(
-        minimized.originalBytes > minimized.minimizedBytes + 1024
-          ? `Photo ready & minimized (${formatBytes(minimized.originalBytes)} → ${formatBytes(minimized.minimizedBytes)})`
-          : `Photo ready (${formatBytes(minimized.minimizedBytes)})`,
+        compressed.originalBytes > compressed.sizeBytes + 1024
+          ? `Photo ready & cloud-synced (${formatBytes(compressed.originalBytes)} → ${formatBytes(compressed.sizeBytes)})`
+          : `Photo ready & cloud-synced (${formatBytes(compressed.sizeBytes)})`,
       );
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Could not save that photo locally.');
+      setErrorMsg(err instanceof Error ? err.message : 'Could not optimize that photo right now.');
     } finally {
       setUploadingPhoto(false);
     }
@@ -235,6 +254,7 @@ export function PetProfileSheet({
           notes: adultUnlocked ? notes.trim() : (editingPet?.notes ?? ''),
         },
         editingPet?.id,
+        pendingCloudPhoto,
       );
       onClose();
     } catch (err) {
@@ -365,6 +385,7 @@ export function PetProfileSheet({
                     setPhotoLocalId('');
                     setUploadedFile(null);
                     setUploadedPreviewUrl('');
+                    setPendingCloudPhoto(null);
                     setIdSummary('');
                     setPhotoUrl(selectedTheme.presetPhotoUrl);
                   }}

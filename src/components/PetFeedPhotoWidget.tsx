@@ -19,14 +19,20 @@ import { formatTime12h, generateSafeId, getTodayIso } from '../lib/dateUtils';
 import {
   deleteMediaFile,
   formatBytes,
+  getCloudMediaDataUrl,
   getMediaFile,
   isSupportedImageFile,
   minimizeStoredMediaFile,
-  normalizeImageFile,
-  saveMediaFile,
 } from '../lib/mediaVault';
 import { getSpeciesDisplayName, getSpeciesTheme } from '../lib/speciesThemes';
-import type { DoseLog, Medication, Pet, PetSpecies } from '../types/pet411';
+import type {
+  DoseLog,
+  Medication,
+  Pet,
+  PetPhoto,
+  PetPhotoKind,
+  PetSpecies,
+} from '../types/pet411';
 import { BottomSheet } from './BottomSheet';
 import { PetCameraModal } from './PetCameraModal';
 import { SpeciesEmblem } from './SpeciesEmblem';
@@ -149,20 +155,31 @@ function formatCountdownHMS(ms: number): string {
 
 interface PetFeedPhotoWidgetProps {
   pet: Pet;
+  petPhotos: PetPhoto[];
   medications: Medication[];
   doseLogs: DoseLog[];
   adultUnlocked: boolean;
   onMarkDoseGiven: (med: Medication, slot: string) => Promise<void>;
+  onSavePetPhoto: (
+    petId: string,
+    kind: PetPhotoKind,
+    file: File | Blob,
+    caption?: string,
+  ) => Promise<{ id: string; originalBytes: number; sizeBytes: number }>;
+  onDeletePetPhoto: (photoId: string) => Promise<void>;
   onRequestAdultUnlock: () => void;
   onOpenMeds: () => void;
 }
 
 export function PetFeedPhotoWidget({
   pet,
+  petPhotos,
   medications,
   doseLogs,
   adultUnlocked,
   onMarkDoseGiven,
+  onSavePetPhoto,
+  onDeletePetPhoto,
   onRequestAdultUnlock,
   onOpenMeds,
 }: PetFeedPhotoWidgetProps) {
@@ -215,26 +232,66 @@ export function PetFeedPhotoWidget({
     return () => window.clearInterval(id);
   }, []);
 
-  // Resolve primary profile photo + all album photos for THIS pet
+  // Resolve primary profile photo + all cloud-synced & local album photos for THIS pet
   useEffect(() => {
     let active = true;
     const createdUrls: string[] = [];
 
     async function loadAllPhotos() {
       const resolved: ResolvedPhotoItem[] = [];
+      const seenIds = new Set<string>();
 
-      if (pet.photoLocalId) {
-        const entry = await getMediaFile(pet.photoLocalId);
-        if (entry) {
-          const url = URL.createObjectURL(entry.blob);
-          createdUrls.push(url);
+      const cloudProfilePhoto = pet.photoLocalId
+        ? petPhotos.find((p) => p.id === pet.photoLocalId) ?? null
+        : petPhotos.find((p) => p.petId === pet.id && p.kind === 'profile') ?? null;
+
+      if (cloudProfilePhoto?.dataUrl) {
+        seenIds.add(cloudProfilePhoto.id);
+        resolved.push({
+          key: `profile_${cloudProfilePhoto.id}`,
+          url: cloudProfilePhoto.dataUrl,
+          source: 'profile',
+          localId: cloudProfilePhoto.id,
+          sizeBytes: cloudProfilePhoto.sizeBytes,
+          minimized: true,
+        });
+      } else if (pet.photoLocalId) {
+        const cachedCloud = getCloudMediaDataUrl(pet.photoLocalId);
+        if (cachedCloud) {
+          seenIds.add(pet.photoLocalId);
           resolved.push({
             key: `profile_${pet.photoLocalId}`,
-            url,
+            url: cachedCloud,
             source: 'profile',
             localId: pet.photoLocalId,
-            sizeBytes: entry.size,
+            minimized: true,
           });
+        } else {
+          const entry = await getMediaFile(pet.photoLocalId);
+          if (entry) {
+            const url = URL.createObjectURL(entry.blob);
+            createdUrls.push(url);
+            seenIds.add(pet.photoLocalId);
+            resolved.push({
+              key: `profile_${pet.photoLocalId}`,
+              url,
+              source: 'profile',
+              localId: pet.photoLocalId,
+              sizeBytes: entry.size,
+            });
+          } else if (pet.photoUrl) {
+            resolved.push({
+              key: 'profile_url',
+              url: pet.photoUrl,
+              source: 'profile',
+            });
+          } else if (theme.presetPhotoUrl) {
+            resolved.push({
+              key: 'profile_preset',
+              url: theme.presetPhotoUrl,
+              source: 'profile',
+            });
+          }
         }
       } else if (pet.photoUrl) {
         resolved.push({
@@ -250,11 +307,29 @@ export function PetFeedPhotoWidget({
         });
       }
 
+      // 1. Add all cloud-synced album photos for this pet (shared across browser & APK)
+      for (const cloudPhoto of petPhotos) {
+        if (cloudPhoto.petId !== pet.id || cloudPhoto.kind !== 'album') continue;
+        if (seenIds.has(cloudPhoto.id)) continue;
+        seenIds.add(cloudPhoto.id);
+        resolved.push({
+          key: `album_${cloudPhoto.id}`,
+          url: cloudPhoto.dataUrl,
+          source: 'album',
+          localId: cloudPhoto.id,
+          sizeBytes: cloudPhoto.sizeBytes,
+          minimized: true,
+        });
+      }
+
+      // 2. Include any local-only legacy album photos not yet migrated
       for (const rec of galleryRecords) {
+        if (seenIds.has(rec.localId)) continue;
         const entry = await getMediaFile(rec.localId);
         if (entry) {
           const url = URL.createObjectURL(entry.blob);
           createdUrls.push(url);
+          seenIds.add(rec.localId);
           resolved.push({
             key: `album_${rec.localId}`,
             url,
@@ -288,7 +363,7 @@ export function PetFeedPhotoWidget({
       active = false;
       createdUrls.forEach((u) => URL.revokeObjectURL(u));
     };
-  }, [pet.photoLocalId, pet.photoUrl, theme.presetPhotoUrl, galleryRecords, reloadNonce]);
+  }, [pet.id, pet.photoLocalId, pet.photoUrl, theme.presetPhotoUrl, petPhotos, galleryRecords, reloadNonce]);
 
   // Auto-shuffle random photo every 10 seconds when pet has 2+ photos (paused while album is open)
   useEffect(() => {
@@ -331,7 +406,6 @@ export function PetFeedPhotoWidget({
     let addedCount = 0;
     let totalBefore = 0;
     let totalAfter = 0;
-    const newRecords: GalleryRecord[] = [];
 
     try {
       for (const rawFile of files) {
@@ -339,41 +413,23 @@ export function PetFeedPhotoWidget({
           setPhotoError('Please choose JPG, PNG, WebP, or mobile camera photos.');
           continue;
         }
-        // Independently minimize each picture for space before storing
-        const minimized = await normalizeImageFile(rawFile);
-        const localId = generateSafeId('reel');
-        await saveMediaFile(localId, minimized.file, minimized.file.name, minimized.mimeType);
-        newRecords.push({
-          localId,
-          addedAt: Date.now(),
-          sizeBytes: minimized.minimizedBytes,
-          minimized: true,
-        });
+        // Compress & sync each photo to Firestore so it appears on both browser and Android APK
+        const saved = await onSavePetPhoto(pet.id, 'album', rawFile, pet.name);
         addedCount += 1;
-        totalBefore += minimized.originalBytes;
-        totalAfter += minimized.minimizedBytes;
+        totalBefore += saved.originalBytes;
+        totalAfter += saved.sizeBytes;
       }
 
-      if (newRecords.length > 0) {
-        const combined = [...galleryRecords, ...newRecords];
-        // Clean up oldest evicted photos if exceeding 36 album pictures
-        if (combined.length > 36) {
-          const evicted = combined.slice(0, combined.length - 36);
-          evicted.forEach((rec) => {
-            void deleteMediaFile(rec.localId);
-          });
-        }
-        const trimmed = combined.slice(-36);
+      if (addedCount > 0) {
         jumpToNewestRef.current = true;
-        persistGallery(trimmed);
         const savedText =
           totalBefore > totalAfter + 1024
-            ? ` · Minimized ${formatBytes(totalBefore)} → ${formatBytes(totalAfter)}`
+            ? ` · ${formatBytes(totalBefore)} → ${formatBytes(totalAfter)}`
             : ` · ${formatBytes(totalAfter)}`;
         setPhotoNotice(
           addedCount === 1
-            ? `Saved to ${pet.name}’s Album${savedText}`
-            : `Added ${addedCount} photos to ${pet.name}’s Album${savedText}`,
+            ? `Saved & synced to ${pet.name}’s Cloud Album${savedText}`
+            : `Synced ${addedCount} photos to ${pet.name}’s Cloud Album${savedText}`,
         );
       }
     } catch (err) {
@@ -391,13 +447,14 @@ export function PetFeedPhotoWidget({
   };
 
   const handleDeleteAlbumPhoto = async (localId: string) => {
+    await onDeletePetPhoto(localId);
     await deleteMediaFile(localId);
     const next = galleryRecords.filter((rec) => rec.localId !== localId);
     persistGallery(next);
     if (lightboxItem?.localId === localId) {
       setLightboxItem(null);
     }
-    setPhotoNotice('Removed photo and freed storage space.');
+    setPhotoNotice('Removed photo from your synced album.');
   };
 
   const handleMinimizeSinglePhoto = async (localId: string) => {
@@ -894,8 +951,8 @@ export function PetFeedPhotoWidget({
         }}
         title={`${pet.name}’s Photo Album`}
         subtitle={`${photoItems.length} ${photoItems.length === 1 ? 'picture' : 'pictures'}${
-          totalAlbumBytes > 0 ? ` · ${formatBytes(totalAlbumBytes)} stored locally` : ''
-        } · Each picture minimized independently`}
+          totalAlbumBytes > 0 ? ` · ${formatBytes(totalAlbumBytes)}` : ''
+        } · Synced across browser & Android APK`}
         maxWidthClass="lg:max-w-3xl"
       >
         <div className="space-y-4">
@@ -903,10 +960,10 @@ export function PetFeedPhotoWidget({
           <div className="flex flex-wrap items-center justify-between gap-2.5 p-3.5 rounded-2xl bg-[#111111] text-white">
             <div className="min-w-0">
               <p className="font-display text-sm font-extrabold text-[#FACC15]">
-                Add to {pet.name}’s Widget Album
+                Add to {pet.name}’s Shared Album
               </p>
               <p className="text-xs text-white/75">
-                Every photo is shrunk automatically to save device space.
+                Every photo is optimized and synced to your account on browser &amp; APK.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">

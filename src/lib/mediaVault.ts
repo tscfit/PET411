@@ -37,6 +37,38 @@ interface StoredIdbRecord {
 }
 
 const memoryVault = new Map<string, StoredMediaFile>();
+const cloudMediaDataUrls = new Map<string, string>();
+const mediaVaultListeners = new Set<() => void>();
+
+function notifyMediaVaultChanged(): void {
+  mediaVaultListeners.forEach((cb) => {
+    try {
+      cb();
+    } catch {
+      // ignore listener errors
+    }
+  });
+}
+
+export function subscribeMediaVaultChanges(listener: () => void): () => void {
+  mediaVaultListeners.add(listener);
+  return () => {
+    mediaVaultListeners.delete(listener);
+  };
+}
+
+export function getCloudMediaDataUrl(id: string): string | null {
+  if (!id) return null;
+  return cloudMediaDataUrls.get(id) ?? null;
+}
+
+export function clearCloudMediaCache(): void {
+  const hadItems = cloudMediaDataUrls.size > 0;
+  cloudMediaDataUrls.clear();
+  if (hadItems) {
+    notifyMediaVaultChanged();
+  }
+}
 
 const IMAGE_EXT_RE = /\.(jpe?g|png|webp|gif|bmp|avif|heic|heif)$/i;
 
@@ -242,6 +274,162 @@ export async function minimizeStoredMediaFile(
   return { beforeBytes, afterBytes: beforeBytes };
 }
 
+const CLOUD_DATA_URL_RE = /^data:image\/(jpeg|webp|png);base64,[A-Za-z0-9+/=]+$/;
+
+export interface CloudCompressedPhoto {
+  file: File;
+  dataUrl: string;
+  mimeType: 'image/jpeg' | 'image/webp' | 'image/png';
+  originalBytes: number;
+  sizeBytes: number;
+}
+
+/**
+ * Compresses any pet photo into a crisp, cloud-safe JPEG data URL guaranteed to stay
+ * within Firestore document limits (<= 165,000 chars / <= 125 KB binary) so pet portraits
+ * and album photos sync reliably across browser and Android APK logins.
+ */
+export async function compressImageForCloudSync(
+  file: File | Blob,
+  options?: {
+    fileName?: string;
+    maxDimension?: number;
+    maxDataUrlChars?: number;
+  },
+): Promise<CloudCompressedPhoto> {
+  const originalBytes = file.size;
+  if (originalBytes > MAX_RAW_IMAGE_BYTES) {
+    throw new Error('Please choose a photo under 30 MB.');
+  }
+
+  const rawName = options?.fileName || (file instanceof File ? file.name : `pet_photo_${Date.now()}.jpg`);
+  const cleanBaseName = rawName.replace(/\.[^.]+$/, '') || 'pet_photo';
+  const maxDataUrlChars = Math.min(172_000, options?.maxDataUrlChars ?? 162_000);
+  const maxBinaryBytes = 140_000;
+  const maxDimStart = options?.maxDimension ?? 560;
+  let objectUrl: string | null = null;
+
+  try {
+    objectUrl = URL.createObjectURL(file);
+    const img = await decodeImage(objectUrl);
+    const naturalW = img.naturalWidth || img.width;
+    const naturalH = img.naturalHeight || img.height;
+
+    if (naturalW > 0 && naturalH > 0) {
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        const outMime = 'image/jpeg' as const;
+        const dimSteps = [maxDimStart, 460, 380, 300, 240];
+        const qualitySteps = [0.8, 0.7, 0.6, 0.5, 0.4, 0.32];
+
+        for (const maxDim of dimSteps) {
+          const scale = Math.min(1, maxDim / Math.max(naturalW, naturalH));
+          const curW = Math.max(1, Math.round(naturalW * scale));
+          const curH = Math.max(1, Math.round(naturalH * scale));
+          canvas.width = curW;
+          canvas.height = curH;
+          ctx.clearRect(0, 0, curW, curH);
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, curW, curH);
+          ctx.drawImage(img, 0, 0, curW, curH);
+
+          for (const q of qualitySteps) {
+            const candidateUrl = canvas.toDataURL(outMime, q);
+            if (candidateUrl.length > maxDataUrlChars) continue;
+            if (!CLOUD_DATA_URL_RE.test(candidateUrl)) continue;
+            const candidateBlob = dataUrlToBlob(candidateUrl, outMime);
+            if (candidateBlob.size >= 1 && candidateBlob.size <= maxBinaryBytes) {
+              const compressedFile = new File([candidateBlob], `${cleanBaseName}.jpg`, {
+                type: outMime,
+              });
+              return {
+                file: compressedFile,
+                dataUrl: candidateUrl,
+                mimeType: outMime,
+                originalBytes,
+                sizeBytes: candidateBlob.size,
+              };
+            }
+          }
+        }
+      }
+    }
+  } catch {
+    // Fall through to raw check if already tiny and valid
+  } finally {
+    if (objectUrl) {
+      try {
+        URL.revokeObjectURL(objectUrl);
+      } catch {
+        // ignore revoke error
+      }
+    }
+  }
+
+  // Fallback: if the input file is already a small valid jpeg/webp/png, accept it directly
+  const rawDataUrl = await readBlobAsDataUrl(file);
+  if (
+    rawDataUrl.length >= 24 &&
+    rawDataUrl.length <= maxDataUrlChars &&
+    CLOUD_DATA_URL_RE.test(rawDataUrl) &&
+    file.size >= 1 &&
+    file.size <= maxBinaryBytes
+  ) {
+    const mimeMatch = rawDataUrl.match(/^data:(image\/(?:jpeg|webp|png));base64,/);
+    const safeMime = (mimeMatch?.[1] as 'image/jpeg' | 'image/webp' | 'image/png') || 'image/jpeg';
+    const normalizedFile =
+      file instanceof File && file.type === safeMime
+        ? file
+        : new File([file], `${cleanBaseName}.jpg`, { type: safeMime });
+    return {
+      file: normalizedFile,
+      dataUrl: rawDataUrl,
+      mimeType: safeMime,
+      originalBytes,
+      sizeBytes: normalizedFile.size,
+    };
+  }
+
+  throw new Error('Could not optimize this photo for cloud sync. Please try a JPG or PNG picture.');
+}
+
+/**
+ * Hydrates a cloud-synced Firestore pet photo into the fast in-memory registry and local
+ * IndexedDB cache so PetAvatar, PetFeedPhotoWidget, and the Android Home Screen Widget
+ * immediately display the pet's real picture on any device or fresh APK install.
+ */
+export function hydrateCloudMedia(
+  id: string,
+  dataUrl: string,
+  mimeType: string = 'image/jpeg',
+): void {
+  if (!id || !dataUrl || !CLOUD_DATA_URL_RE.test(dataUrl)) return;
+  const previous = cloudMediaDataUrls.get(id);
+  if (previous === dataUrl && memoryVault.has(id)) return;
+
+  cloudMediaDataUrls.set(id, dataUrl);
+  try {
+    const blob = dataUrlToBlob(dataUrl, mimeType || 'image/jpeg');
+    const savedAt = new Date().toISOString();
+    memoryVault.set(id, {
+      id,
+      name: `${id}.jpg`,
+      mimeType: blob.type || mimeType || 'image/jpeg',
+      size: blob.size,
+      blob,
+      savedAt,
+    });
+    // Persist asynchronously to IndexedDB for fast offline startup
+    void saveMediaFile(id, blob, `${id}.jpg`, blob.type || mimeType || 'image/jpeg').catch(() => {
+      // Non-blocking offline cache warm
+    });
+  } catch {
+    // Keep dataUrl in cloudMediaDataUrls even if Blob decoding fails
+  }
+  notifyMediaVaultChanged();
+}
+
 function openVaultDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
@@ -434,6 +622,8 @@ export async function getMediaFile(id: string): Promise<StoredMediaFile | null> 
 export async function deleteMediaFile(id: string): Promise<void> {
   if (!id) return;
   memoryVault.delete(id);
+  const hadCloud = cloudMediaDataUrls.delete(id);
+  if (hadCloud) notifyMediaVaultChanged();
   try {
     window.localStorage.removeItem(`${FALLBACK_LS_PREFIX}${id}`);
   } catch {

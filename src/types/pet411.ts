@@ -201,6 +201,9 @@ export const FIELD_LIMITS = {
   attachmentMime: 80,
   maxAttachmentBytes: 50_000_000,
   maxDoseTimes: 6,
+  photoDataUrl: 180_000,
+  photoCaption: 140,
+  maxCloudPhotoBytes: 150_000,
 } as const;
 
 export interface UserProfile {
@@ -324,4 +327,24 @@ export interface MedicalRecord {
   attachmentName: string;
   attachmentMime: string;
   attachmentSize: number;
+}
+
+export type PetPhotoKind = 'profile' | 'album';
+
+export interface PetPhoto {
+  id: string;
+  ownerId: string;
+  petId: string;
+  kind: PetPhotoKind;
+  dataUrl: string;
+  mimeType: 'image/jpeg' | 'image/webp' | 'image/png';
+  sizeBytes: number;
+  caption: string;
+}
+
+export interface PendingCloudPhoto {
+  id: string;
+  dataUrl: string;
+  mimeType: 'image/jpeg' | 'image/webp' | 'image/png';
+  sizeBytes: number;
 }

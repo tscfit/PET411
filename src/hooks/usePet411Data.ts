@@ -27,7 +27,14 @@ import {
 } from 'firebase/firestore';
 import { auth, db, googleProvider, handleFirestoreError, OperationType } from '../firebase';
 import { addDaysToIso, generateSafeId, getTodayIso } from '../lib/dateUtils';
-import { deleteMediaFile } from '../lib/mediaVault';
+import {
+  clearCloudMediaCache,
+  compressImageForCloudSync,
+  deleteMediaFile,
+  getMediaFile,
+  hydrateCloudMedia,
+  saveMediaFile,
+} from '../lib/mediaVault';
 import {
   closeExternalAuthBrowser,
   createDirectMobileAuthSession,
@@ -48,7 +55,10 @@ import {
   type GroomingTask,
   type MedicalRecord,
   type Medication,
+  type PendingCloudPhoto,
   type Pet,
+  type PetPhoto,
+  type PetPhotoKind,
   type UserProfile,
   type VetAppointment,
   type VetContact,
@@ -75,6 +85,8 @@ export function usePet411Data() {
   const [vetAppointments, setVetAppointments] = useState<VetAppointment[]>([]);
   const [vetContacts, setVetContacts] = useState<VetContact[]>([]);
   const [medicalRecords, setMedicalRecords] = useState<MedicalRecord[]>([]);
+  const [petPhotos, setPetPhotos] = useState<PetPhoto[]>([]);
+  const [petPhotosLoaded, setPetPhotosLoaded] = useState(false);
   const [activePetId, setActivePetId] = useState<string>('');
   const [loadingData, setLoadingData] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -82,6 +94,7 @@ export function usePet411Data() {
   const [seedingDemo, setSeedingDemo] = useState(false);
   const pendingAuthRef = useRef<PendingMobileNonce | null>(null);
   const exchangingRef = useRef(false);
+  const migratedPhotoIdsRef = useRef<Set<string>>(new Set());
 
   // 1. Auth readiness gate
   useEffect(() => {
@@ -98,6 +111,10 @@ export function usePet411Data() {
         setVetAppointments([]);
         setVetContacts([]);
         setMedicalRecords([]);
+        setPetPhotos([]);
+        setPetPhotosLoaded(false);
+        migratedPhotoIdsRef.current.clear();
+        clearCloudMediaCache();
         setActivePetId('');
       }
     });
@@ -198,10 +215,136 @@ export function usePet411Data() {
     subscribeCol<VetContact>('vetContacts', 40, setVetContacts);
     subscribeCol<MedicalRecord>('medicalRecords', 120, setMedicalRecords);
 
+    // Cloud-synced pet profile & album photos (bounded to 30 docs; hydrated into local cache)
+    const photosPath = `users/${uid}/petPhotos`;
+    const photosQuery = query(
+      collection(db, 'users', uid, 'petPhotos'),
+      where('ownerId', '==', uid),
+      limit(30),
+    );
+    const unsubPhotos = onSnapshot(
+      photosQuery,
+      (snap) => {
+        const list = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Record<string, unknown>),
+        })) as PetPhoto[];
+        list.forEach((photo) => {
+          hydrateCloudMedia(photo.id, photo.dataUrl, photo.mimeType);
+        });
+        setPetPhotos(list);
+        setPetPhotosLoaded(true);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, photosPath);
+      },
+    );
+    unsubscribers.push(unsubPhotos);
+
     return () => {
       unsubscribers.forEach((fn) => fn());
     };
   }, [authReady, uid]);
+
+  // Auto-migrate existing device-local pet profile & album photos to Firestore once so
+  // photos already uploaded in a browser immediately appear on the installed Android APK.
+  useEffect(() => {
+    if (!uid || !petPhotosLoaded || pets.length === 0) return;
+    let cancelled = false;
+
+    const migrateLocalPhotos = async () => {
+      const cloudIds = new Set(petPhotos.map((p) => p.id));
+      let cloudCount = petPhotos.length;
+
+      for (const pet of pets) {
+        if (cancelled) return;
+        // 1. Migrate primary profile portrait if stored locally on this device
+        if (
+          pet.photoLocalId &&
+          /^[a-zA-Z0-9_-]{1,128}$/.test(pet.photoLocalId) &&
+          !cloudIds.has(pet.photoLocalId) &&
+          !migratedPhotoIdsRef.current.has(pet.photoLocalId) &&
+          cloudCount < 28
+        ) {
+          migratedPhotoIdsRef.current.add(pet.photoLocalId);
+          try {
+            const localEntry = await getMediaFile(pet.photoLocalId);
+            if (localEntry?.blob && !cancelled) {
+              const compressed = await compressImageForCloudSync(localEntry.blob, {
+                fileName: localEntry.name,
+              });
+              await setDoc(doc(db, 'users', uid, 'petPhotos', pet.photoLocalId), {
+                ownerId: uid,
+                petId: pet.id,
+                kind: 'profile' as PetPhotoKind,
+                dataUrl: compressed.dataUrl,
+                mimeType: compressed.mimeType,
+                sizeBytes: compressed.sizeBytes,
+                caption: clampStr(pet.name, FIELD_LIMITS.photoCaption),
+                createdAt: serverTimestamp(),
+              });
+              hydrateCloudMedia(pet.photoLocalId, compressed.dataUrl, compressed.mimeType);
+              cloudIds.add(pet.photoLocalId);
+              cloudCount += 1;
+            }
+          } catch {
+            // Non-blocking background migration
+          }
+        }
+
+        // 2. Migrate any local-only album photos from localStorage index
+        try {
+          const raw = window.localStorage.getItem(`pet411_gallery_v1_${pet.id}`);
+          if (!raw) continue;
+          const records = JSON.parse(raw) as Array<{ localId?: string }>;
+          if (!Array.isArray(records)) continue;
+          for (const rec of records.slice(-10)) {
+            if (cancelled || cloudCount >= 26) break;
+            const localId = typeof rec?.localId === 'string' ? rec.localId : '';
+            if (
+              !localId ||
+              !/^[a-zA-Z0-9_-]{1,128}$/.test(localId) ||
+              cloudIds.has(localId) ||
+              migratedPhotoIdsRef.current.has(localId)
+            ) {
+              continue;
+            }
+            migratedPhotoIdsRef.current.add(localId);
+            try {
+              const localEntry = await getMediaFile(localId);
+              if (localEntry?.blob && !cancelled) {
+                const compressed = await compressImageForCloudSync(localEntry.blob, {
+                  fileName: localEntry.name,
+                });
+                await setDoc(doc(db, 'users', uid, 'petPhotos', localId), {
+                  ownerId: uid,
+                  petId: pet.id,
+                  kind: 'album' as PetPhotoKind,
+                  dataUrl: compressed.dataUrl,
+                  mimeType: compressed.mimeType,
+                  sizeBytes: compressed.sizeBytes,
+                  caption: clampStr(pet.name, FIELD_LIMITS.photoCaption),
+                  createdAt: serverTimestamp(),
+                });
+                hydrateCloudMedia(localId, compressed.dataUrl, compressed.mimeType);
+                cloudIds.add(localId);
+                cloudCount += 1;
+              }
+            } catch {
+              // Skip individual album photo migration failure
+            }
+          }
+        } catch {
+          // Ignore localStorage parse errors
+        }
+      }
+    };
+
+    void migrateLocalPhotos();
+    return () => {
+      cancelled = true;
+    };
+  }, [uid, petPhotosLoaded, pets, petPhotos]);
 
   // Keep activePetId valid whenever pets array updates
   useEffect(() => {
@@ -492,12 +635,17 @@ export function usePet411Data() {
     [uid],
   );
 
-  // --- Pet CRUD ---
+  // --- Pet CRUD (with atomic cloud profile photo sync) ---
   const savePet = useCallback(
-    async (input: Omit<Pet, 'id' | 'ownerId'>, existingId?: string): Promise<string> => {
+    async (
+      input: Omit<Pet, 'id' | 'ownerId'>,
+      existingId?: string,
+      pendingCloudPhoto?: PendingCloudPhoto | null,
+    ): Promise<string> => {
       if (!uid) throw new Error('Not signed in');
       const petId = existingId || generateSafeId('pet');
       const path = `users/${uid}/pets/${petId}`;
+      const effectivePhotoId = pendingCloudPhoto?.id || clampStr(input.photoLocalId, 128);
       const payload = {
         ownerId: uid,
         name: clampStr(input.name, FIELD_LIMITS.petName) || 'My Pet',
@@ -506,7 +654,7 @@ export function usePet411Data() {
         gender: input.gender === 'boy' || input.gender === 'girl' ? input.gender : 'unspecified',
         breed: clampStr(input.breed, FIELD_LIMITS.breed),
         photoUrl: clampStr(input.photoUrl, FIELD_LIMITS.photoUrl),
-        photoLocalId: clampStr(input.photoLocalId, 128),
+        photoLocalId: effectivePhotoId,
         birthday: clampStr(input.birthday, 10),
         microchipId: clampStr(input.microchipId, FIELD_LIMITS.microchipId),
         weight: clampNum(input.weight, 0, 2000),
@@ -515,23 +663,132 @@ export function usePet411Data() {
       };
 
       try {
+        const batch = writeBatch(db);
+        const petRef = doc(db, 'users', uid, 'pets', petId);
+
         if (existingId) {
           const { ownerId: _omit, ...updateFields } = payload;
-          await updateDoc(doc(db, 'users', uid, 'pets', petId), {
+          batch.update(petRef, {
             ...updateFields,
             updatedAt: serverTimestamp(),
           });
         } else {
-          await setDoc(doc(db, 'users', uid, 'pets', petId), {
+          batch.set(petRef, {
             ...payload,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
+        }
+
+        // Write new profile portrait atomically alongside the pet doc (satisfies petExists via existsAfter)
+        if (pendingCloudPhoto && /^[a-zA-Z0-9_-]{1,128}$/.test(pendingCloudPhoto.id)) {
+          // Clean up any older superseded cloud profile portrait for this pet
+          petPhotos
+            .filter(
+              (p) => p.petId === petId && p.kind === 'profile' && p.id !== pendingCloudPhoto.id,
+            )
+            .forEach((oldPhoto) => {
+              batch.delete(doc(db, 'users', uid, 'petPhotos', oldPhoto.id));
+              void deleteMediaFile(oldPhoto.id);
+            });
+
+          batch.set(doc(db, 'users', uid, 'petPhotos', pendingCloudPhoto.id), {
+            ownerId: uid,
+            petId,
+            kind: 'profile' as PetPhotoKind,
+            dataUrl: pendingCloudPhoto.dataUrl,
+            mimeType: pendingCloudPhoto.mimeType,
+            sizeBytes: clampNum(pendingCloudPhoto.sizeBytes, 1, FIELD_LIMITS.maxCloudPhotoBytes),
+            caption: clampStr(payload.name, FIELD_LIMITS.photoCaption),
+            createdAt: serverTimestamp(),
+          });
+          hydrateCloudMedia(
+            pendingCloudPhoto.id,
+            pendingCloudPhoto.dataUrl,
+            pendingCloudPhoto.mimeType,
+          );
+        } else if (existingId && !effectivePhotoId) {
+          // User reset profile portrait back to species preset: remove old cloud profile portrait
+          petPhotos
+            .filter((p) => p.petId === petId && p.kind === 'profile')
+            .forEach((oldPhoto) => {
+              batch.delete(doc(db, 'users', uid, 'petPhotos', oldPhoto.id));
+              void deleteMediaFile(oldPhoto.id);
+            });
+        }
+
+        await batch.commit();
+        if (!existingId) {
           setActivePetId(petId);
         }
         return petId;
       } catch (error) {
         handleFirestoreError(error, existingId ? OperationType.UPDATE : OperationType.CREATE, path);
+      }
+    },
+    [uid, petPhotos],
+  );
+
+  // --- Cloud Pet Photo CRUD (Album & Profile Photos) ---
+  const savePetPhoto = useCallback(
+    async (
+      petId: string,
+      kind: PetPhotoKind,
+      file: File | Blob,
+      caption = '',
+    ): Promise<{ id: string; originalBytes: number; sizeBytes: number }> => {
+      if (!uid) throw new Error('Not signed in');
+      const compressed = await compressImageForCloudSync(file);
+      const photoId = generateSafeId(kind === 'profile' ? 'petimg' : 'reel');
+      const path = `users/${uid}/petPhotos/${photoId}`;
+
+      await saveMediaFile(photoId, compressed.file, compressed.file.name, compressed.mimeType);
+      hydrateCloudMedia(photoId, compressed.dataUrl, compressed.mimeType);
+
+      try {
+        const batch = writeBatch(db);
+        // Keep total cloud photos bounded comfortably under the 30-doc listener limit
+        if (petPhotos.length >= 28) {
+          const evictCandidate = petPhotos.find((p) => p.kind === 'album');
+          if (evictCandidate) {
+            batch.delete(doc(db, 'users', uid, 'petPhotos', evictCandidate.id));
+            void deleteMediaFile(evictCandidate.id);
+          }
+        }
+
+        batch.set(doc(db, 'users', uid, 'petPhotos', photoId), {
+          ownerId: uid,
+          petId,
+          kind,
+          dataUrl: compressed.dataUrl,
+          mimeType: compressed.mimeType,
+          sizeBytes: clampNum(compressed.sizeBytes, 1, FIELD_LIMITS.maxCloudPhotoBytes),
+          caption: clampStr(caption, FIELD_LIMITS.photoCaption),
+          createdAt: serverTimestamp(),
+        });
+
+        await batch.commit();
+        return {
+          id: photoId,
+          originalBytes: compressed.originalBytes,
+          sizeBytes: compressed.sizeBytes,
+        };
+      } catch (error) {
+        handleFirestoreError(error, OperationType.CREATE, path);
+      }
+    },
+    [uid, petPhotos],
+  );
+
+  const deletePetPhoto = useCallback(
+    async (photoId: string) => {
+      if (!uid || !photoId) return;
+      const path = `users/${uid}/petPhotos/${photoId}`;
+      void deleteMediaFile(photoId);
+      try {
+        await deleteDoc(doc(db, 'users', uid, 'petPhotos', photoId));
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, path);
       }
     },
     [uid],
@@ -556,12 +813,16 @@ export function usePet411Data() {
           if (r.attachmentLocalId) void deleteMediaFile(r.attachmentLocalId);
           batch.delete(doc(db, 'users', uid, 'medicalRecords', r.id));
         });
+        petPhotos.filter((p) => p.petId === pet.id).forEach((p) => {
+          void deleteMediaFile(p.id);
+          batch.delete(doc(db, 'users', uid, 'petPhotos', p.id));
+        });
         await batch.commit();
       } catch (error) {
         handleFirestoreError(error, OperationType.DELETE, path);
       }
     },
-    [uid, medications, doseLogs, groomingTasks, groomingLogs, vetAppointments, medicalRecords],
+    [uid, medications, doseLogs, groomingTasks, groomingLogs, vetAppointments, medicalRecords, petPhotos],
   );
 
   // --- Medication CRUD & One-Tap Mark as Given ---
@@ -978,6 +1239,7 @@ export function usePet411Data() {
     vetAppointments,
     vetContacts,
     medicalRecords,
+    petPhotos,
     signInWithGoogle,
     signInWithEmail,
     signUpWithEmail,
@@ -988,6 +1250,8 @@ export function usePet411Data() {
     loadStarterDemoPets,
     updateUserProfile,
     savePet,
+    savePetPhoto,
+    deletePetPhoto,
     deletePet,
     saveMedication,
     deleteMedication,

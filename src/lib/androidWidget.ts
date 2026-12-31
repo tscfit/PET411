@@ -1,4 +1,4 @@
-import { getMediaFile } from './mediaVault';
+import { getCloudMediaDataUrl, getMediaFile } from './mediaVault';
 import { getSpeciesTheme } from './speciesThemes';
 import type { Pet } from '../types/pet411';
 
@@ -38,16 +38,27 @@ function loadImageElement(src: string): Promise<HTMLImageElement> {
   });
 }
 
-async function renderCuteWidgetPhotoBase64(pet: Pet): Promise<string> {
+async function renderCuteWidgetPhotoBase64(
+  pet: Pet,
+  cloudPhotoDataUrl?: string,
+): Promise<string> {
   let src = '';
   let revokeUrl: string | null = null;
 
   try {
-    if (pet.photoLocalId) {
-      const stored = await getMediaFile(pet.photoLocalId);
-      if (stored?.blob) {
-        src = URL.createObjectURL(stored.blob);
-        revokeUrl = src;
+    if (cloudPhotoDataUrl) {
+      src = cloudPhotoDataUrl;
+    }
+    if (!src && pet.photoLocalId) {
+      const cachedCloud = getCloudMediaDataUrl(pet.photoLocalId);
+      if (cachedCloud) {
+        src = cachedCloud;
+      } else {
+        const stored = await getMediaFile(pet.photoLocalId);
+        if (stored?.blob) {
+          src = URL.createObjectURL(stored.blob);
+          revokeUrl = src;
+        }
       }
     }
     if (!src && pet.photoUrl) {
@@ -101,6 +112,7 @@ export async function syncAndroidHomeWidgetForPet(
   pet: Pet | null,
   subtitle: string,
   nextCare: string,
+  cloudPhotoDataUrl?: string,
 ): Promise<void> {
   const plugin = getNativeWidgetPlugin();
   if (!plugin?.updateWidget) return;
@@ -120,7 +132,7 @@ export async function syncAndroidHomeWidgetForPet(
     return;
   }
 
-  const photoBase64 = await renderCuteWidgetPhotoBase64(pet);
+  const photoBase64 = await renderCuteWidgetPhotoBase64(pet, cloudPhotoDataUrl);
   try {
     await plugin.updateWidget({
       petName: pet.name,

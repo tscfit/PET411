@@ -175,6 +175,22 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "petId", "title", "category", "recordDate", "nextDueDate", "clinicName", "notes", "attachmentLocalId", "attachmentName", "attachmentMime", "attachmentSize", "createdAt", "updatedAt"]
+    },
+    "PetPhoto": {
+      "title": "PetPhoto",
+      "description": "Cloud-synced compressed pet profile portrait or gallery album photo shared across browser and Android APK.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "petId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kind": { "type": "string", "enum": ["profile", "album"] },
+        "dataUrl": { "type": "string", "minLength": 24, "maxLength": 180000, "pattern": "^data:image/(jpeg|webp|png);base64,[A-Za-z0-9+/=]+$" },
+        "mimeType": { "type": "string", "enum": ["image/jpeg", "image/webp", "image/png"] },
+        "sizeBytes": { "type": "number" },
+        "caption": { "type": "string", "maxLength": 140 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "petId", "kind", "dataUrl", "mimeType", "sizeBytes", "caption", "createdAt"]
     }
   },
   "firestore": {
@@ -213,6 +229,10 @@
     "/users/{userId}/medicalRecords/{recordId}": {
       "schema": { "$ref": "#/entities/MedicalRecord" },
       "description": "Vaccinations, prescriptions, lab summaries, and medical document records."
+    },
+    "/users/{userId}/petPhotos/{photoId}": {
+      "schema": { "$ref": "#/entities/PetPhoto" },
+      "description": "Cloud-synced pet profile portraits and gallery album photos shared across browser and Android APK."
     }
   }
 }

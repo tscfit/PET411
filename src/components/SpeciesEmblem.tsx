@@ -1,5 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { getMediaObjectUrl } from '../lib/mediaVault';
+import {
+  getCloudMediaDataUrl,
+  getMediaObjectUrl,
+  subscribeMediaVaultChanges,
+} from '../lib/mediaVault';
 import { getSpeciesTheme } from '../lib/speciesThemes';
 import type { Pet, PetSpecies } from '../types/pet411';
 
@@ -99,13 +103,25 @@ export function PetAvatar({
   size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl';
   className?: string;
 }) {
+  const [vaultTick, setVaultTick] = useState(0);
   const [localSrc, setLocalSrc] = useState<string | null>(null);
   const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    return subscribeMediaVaultChanges(() => setVaultTick((t) => t + 1));
+  }, []);
+
+  const cloudDataUrl = pet.photoLocalId ? getCloudMediaDataUrl(pet.photoLocalId) : null;
 
   useEffect(() => {
     let active = true;
     let revokeUrl: string | null = null;
     setImgFailed(false);
+
+    if (cloudDataUrl) {
+      setLocalSrc(null);
+      return;
+    }
 
     if (pet.photoLocalId) {
       getMediaObjectUrl(pet.photoLocalId)
@@ -128,10 +144,10 @@ export function PetAvatar({
       active = false;
       if (revokeUrl) URL.revokeObjectURL(revokeUrl);
     };
-  }, [pet.photoLocalId, pet.photoUrl]);
+  }, [pet.photoLocalId, pet.photoUrl, cloudDataUrl, vaultTick]);
 
   const theme = getSpeciesTheme(pet.species);
-  const resolvedSrc = localSrc || pet.photoUrl || theme.presetPhotoUrl;
+  const resolvedSrc = cloudDataUrl || localSrc || pet.photoUrl || theme.presetPhotoUrl;
 
   const sizeMap = {
     xs: 'w-8 h-8 rounded-full',

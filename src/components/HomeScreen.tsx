@@ -46,6 +46,8 @@ import type {
   MedicalRecord,
   Medication,
   Pet,
+  PetPhoto,
+  PetPhotoKind,
   VetAppointment,
   VetContact,
 } from '../types/pet411';
@@ -54,6 +56,7 @@ import { PetAvatar } from './SpeciesEmblem';
 
 interface HomeScreenProps {
   pet: Pet;
+  petPhotos: PetPhoto[];
   medications: Medication[];
   doseLogs: DoseLog[];
   groomingTasks: GroomingTask[];
@@ -68,6 +71,13 @@ interface HomeScreenProps {
   onOpenAiSection: (section: 'plan' | 'photo' | 'videos' | 'chat') => void;
   onMarkDoseGiven: (med: Medication, slot: string) => Promise<void>;
   onCompleteGrooming: (task: GroomingTask) => Promise<void>;
+  onSavePetPhoto: (
+    petId: string,
+    kind: PetPhotoKind,
+    file: File | Blob,
+    caption?: string,
+  ) => Promise<{ id: string; originalBytes: number; sizeBytes: number }>;
+  onDeletePetPhoto: (photoId: string) => Promise<void>;
 }
 
 interface DailyTodoItem {
@@ -107,6 +117,7 @@ function TileIcon({ icon, className = 'w-5 h-5' }: { icon: AdaptiveTileIcon; cla
 
 export function HomeScreen({
   pet,
+  petPhotos,
   medications,
   doseLogs,
   groomingTasks,
@@ -121,6 +132,8 @@ export function HomeScreen({
   onOpenAiSection,
   onMarkDoseGiven,
   onCompleteGrooming,
+  onSavePetPhoto,
+  onDeletePetPhoto,
 }: HomeScreenProps) {
   const [copiedChip, setCopiedChip] = useState(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -521,10 +534,13 @@ export function HomeScreen({
       {/* 1B. RANDOM PET PICTURES + LIVE FEED TIMES & MEDICATION SCHEDULE WIDGET */}
       <PetFeedPhotoWidget
         pet={pet}
+        petPhotos={petPhotos}
         medications={medications}
         doseLogs={doseLogs}
         adultUnlocked={adultUnlocked}
         onMarkDoseGiven={onMarkDoseGiven}
+        onSavePetPhoto={onSavePetPhoto}
+        onDeletePetPhoto={onDeletePetPhoto}
         onRequestAdultUnlock={() =>
           onRequestAdultUnlock('Enter your Adult PIN to view or log pet medicines.', 'meds')
         }

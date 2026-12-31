@@ -340,13 +340,21 @@ export default function App() {
     const nextCare = nextTask
       ? `Up next: ${nextTask.title} (${nextTask.nextDueDate})`
       : `Tap to open ${pet.name}'s care & feeding schedule`;
-    void syncAndroidHomeWidgetForPet(pet, subtitle, nextCare);
+    const cloudPhoto =
+      (pet.photoLocalId
+        ? data.petPhotos.find((p) => p.id === pet.photoLocalId)
+        : null) ??
+      data.petPhotos.find((p) => p.petId === pet.id && p.kind === 'profile') ??
+      data.petPhotos.find((p) => p.petId === pet.id && p.kind === 'album') ??
+      null;
+    void syncAndroidHomeWidgetForPet(pet, subtitle, nextCare, cloudPhoto?.dataUrl);
   }, [
     data.activePet,
     data.activePet?.photoLocalId,
     data.activePet?.photoUrl,
     data.activePet?.gender,
     data.groomingTasks,
+    data.petPhotos,
   ]);
 
   const openAddPet = (prefill?: PetProfilePrefill) => {
@@ -836,6 +844,7 @@ export default function App() {
             {activeTab === 'home' && (
               <HomeScreen
                 pet={data.activePet}
+                petPhotos={data.petPhotos}
                 medications={data.medications}
                 doseLogs={data.doseLogs}
                 groomingTasks={data.groomingTasks}
@@ -854,6 +863,8 @@ export default function App() {
                 onCompleteGrooming={async (task) => {
                   await data.completeGroomingTask(task);
                 }}
+                onSavePetPhoto={data.savePetPhoto}
+                onDeletePetPhoto={data.deletePetPhoto}
               />
             )}
 
