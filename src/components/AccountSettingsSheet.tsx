@@ -4,6 +4,7 @@ import {
   Check,
   CreditCard,
   Fingerprint,
+  Globe,
   HelpCircle,
   KeyRound,
   Lock,
@@ -12,6 +13,14 @@ import {
   Smartphone,
 } from 'lucide-react';
 import type { PetAiBillingStatus } from '../hooks/usePetAiSubscription';
+import {
+  getCustomMobileApiBase,
+  isNativeMobileApp,
+  isPrivatePreviewUrl,
+  normalizePublicHttpsOrigin,
+  resolveMobileWebBase,
+  setCustomMobileApiBase,
+} from '../lib/mobileAuth';
 import {
   checkBiometricSupport,
   disableAppLock,
@@ -73,6 +82,59 @@ export function AccountSettingsSheet({
   const [permState, setPermState] = useState<NotificationPermissionState>('prompt');
   const [testNotice, setTestNotice] = useState('');
   const [appLockCfg, setAppLockCfg] = useState<AppLockConfig | null>(null);
+  const isNativeApk = isNativeMobileApp();
+  const [serverUrlInput, setServerUrlInput] = useState(() =>
+    isNativeApk ? getCustomMobileApiBase() || resolveMobileWebBase() : '',
+  );
+  const [serverUrlSaving, setServerUrlSaving] = useState(false);
+  const [serverUrlNotice, setServerUrlNotice] = useState('');
+  const [serverUrlError, setServerUrlError] = useState('');
+
+  const handleSaveMobileServerUrl = async () => {
+    setServerUrlError('');
+    setServerUrlNotice('');
+    const normalized = normalizePublicHttpsOrigin(serverUrlInput);
+    if (!normalized) {
+      setServerUrlError('Enter a valid public https:// URL (for example, your published Cloud Run URL).');
+      return;
+    }
+    if (isPrivatePreviewUrl(normalized)) {
+      setServerUrlError(
+        'Preview URLs (ais-pre- / ais-dev-) require a browser login cookie and block APK requests. Publish PET411 first and paste the public URL.',
+      );
+      return;
+    }
+    setServerUrlSaving(true);
+    try {
+      const res = await fetch(`${normalized}/api/health`, { method: 'GET' });
+      const contentType = (res.headers.get('content-type') || '').toLowerCase();
+      if (!res.ok || !contentType.includes('application/json')) {
+        throw new Error('That URL did not return a PET411 API response. Verify it is publicly deployed.');
+      }
+      const data = (await res.json()) as { ok?: boolean };
+      if (!data.ok) {
+        throw new Error('PET411 server health check failed.');
+      }
+      setCustomMobileApiBase(normalized);
+      setServerUrlInput(normalized);
+      setServerUrlNotice('Connected! Pet AI, Voice, Scanners & Billing Sync are now live.');
+    } catch (err) {
+      setServerUrlError(
+        err instanceof Error
+          ? err.message
+          : 'Could not connect to that server URL. Make sure the app is publicly published.',
+      );
+    } finally {
+      setServerUrlSaving(false);
+    }
+  };
+
+  const handleResetMobileServerUrl = () => {
+    setCustomMobileApiBase(null);
+    setServerUrlInput(resolveMobileWebBase());
+    setServerUrlError('');
+    setServerUrlNotice('Reset to the default URL baked into this APK.');
+  };
   const [bioSupport, setBioSupport] = useState<BiometricSupportInfo>({
     available: false,
     mode: 'none',
@@ -259,6 +321,61 @@ export function AccountSettingsSheet({
           Open Payment Coach &amp; Stripe Checkout
         </button>
       </div>
+
+      {/* Mobile Server URL (APK only: switch off private preview proxy to published public URL) */}
+      {isNativeApk && (
+        <div className="pt-4 border-t border-white/15 space-y-3">
+          <div>
+            <h3 className="font-display text-sm font-bold text-white flex items-center gap-2">
+              <Globe className="w-4 h-4 text-[#FACC15]" />
+              Mobile Server URL (Pet AI &amp; Sync)
+            </h3>
+            <p className="text-xs text-white/75 mt-0.5 leading-relaxed">
+              {isPrivatePreviewUrl(resolveMobileWebBase())
+                ? 'This APK is currently using a private preview URL, which blocks Pet AI requests. Paste your published public PET411 URL below to connect immediately.'
+                : 'Connected to your public PET411 server URL for Pet AI, Voice, Scanners & Billing.'}
+            </p>
+          </div>
+          <input
+            type="url"
+            inputMode="url"
+            value={serverUrlInput}
+            onChange={(e) => {
+              setServerUrlInput(e.target.value);
+              if (serverUrlError) setServerUrlError('');
+              if (serverUrlNotice) setServerUrlNotice('');
+            }}
+            placeholder="https://your-published-pet411-url.run.app"
+            aria-label="Published PET411 public server URL"
+            className="w-full min-h-[48px] px-3.5 rounded-xl border border-white/20 text-sm"
+          />
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={serverUrlSaving}
+              onClick={() => void handleSaveMobileServerUrl()}
+              className="min-h-[48px] px-4 rounded-xl bg-[#FACC15] text-[#111111] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 hover:bg-[#FDE047] transition-colors disabled:opacity-60"
+            >
+              {serverUrlSaving ? 'Testing...' : 'Test & Save URL'}
+            </button>
+            <button
+              type="button"
+              onClick={handleResetMobileServerUrl}
+              className="min-h-[48px] px-3.5 rounded-xl bg-white/10 hover:bg-white/18 text-white text-xs font-bold transition-colors"
+            >
+              Reset
+            </button>
+          </div>
+          {serverUrlNotice && (
+            <p className="text-xs font-semibold text-emerald-300">{serverUrlNotice}</p>
+          )}
+          {serverUrlError && (
+            <p className="text-xs font-semibold text-red-300" role="alert">
+              {serverUrlError}
+            </p>
+          )}
+        </div>
+      )}
 
       {/* App Open Lock (Biometrics & 4-Digit PIN) */}
       <div className="pt-4 border-t border-white/15 space-y-3">

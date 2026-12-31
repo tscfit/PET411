@@ -14,7 +14,7 @@ on:
           - debug
           - release
       api_base_url:
-        description: 'Live PET411 API URL (leave default to use published app)'
+        description: 'Publicly published PET411 Cloud Run URL (required for Pet AI & live sync on APK; ais-pre preview URLs block mobile API calls)'
         required: false
         default: 'https://ais-pre-au7l6nlon3xzovcmdfs4gz-942030137688.us-east1.run.app'
 

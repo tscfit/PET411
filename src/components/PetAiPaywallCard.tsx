@@ -10,7 +10,13 @@ import {
   ShieldCheck,
   Sparkles,
 } from 'lucide-react';
+import { auth } from '../firebase';
 import type { PetAiBillingStatus } from '../hooks/usePetAiSubscription';
+import { isNativeMobileApp } from '../lib/mobileAuth';
+import {
+  buildClientStripePaymentLink,
+  openExternalCheckoutUrl,
+} from '../lib/stripePaymentLink';
 
 export function formatTrialCountdown(ms: number): string {
   const totalSec = Math.max(0, Math.floor(ms / 1000));
@@ -57,7 +63,18 @@ export function PetAiPlanBanner({
   onOpenPortal,
   onOpenPaymentCoach,
 }: PetAiPlanBannerProps) {
-  const resolvedCheckoutUrl = checkoutUrl || billing?.directCheckoutUrl || '';
+  const resolvedCheckoutUrl =
+    checkoutUrl ||
+    billing?.directCheckoutUrl ||
+    buildClientStripePaymentLink(auth.currentUser?.uid, auth.currentUser?.email);
+
+  const handleCheckoutAnchorClick = (e: React.MouseEvent<HTMLAnchorElement>, url: string) => {
+    onMarkCheckoutOpened();
+    if (isNativeMobileApp()) {
+      e.preventDefault();
+      void openExternalCheckoutUrl(url);
+    }
+  };
 
   const handleSubscribeClick = async () => {
     const result = await onStartCheckout();
@@ -195,8 +212,8 @@ export function PetAiPlanBanner({
                 href={resolvedCheckoutUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                onClick={onMarkCheckoutOpened}
-                className="min-h-[40px] px-3.5 rounded-xl bg-[#FACC15] hover:bg-[#FDE047] text-[#111111] text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap"
+                onClick={(e) => handleCheckoutAnchorClick(e, resolvedCheckoutUrl)}
+                className="min-h-[44px] px-3.5 rounded-xl bg-[#FACC15] hover:bg-[#FDE047] text-[#111111] text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap"
               >
                 <CreditCard className="w-3.5 h-3.5" />
                 Subscribe $1.99/mo
@@ -266,7 +283,7 @@ export function PetAiPlanBanner({
       <ul className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs text-white/90">
         {[
           'Custom Food, Lowest Prices & Fitness AI Plans',
-          'Photo Breed & Healthy Weight Check',
+          'Breed Info Photo & Measured Weight Log',
           'Popular Pet Care YouTube Video Library',
           '24/7 Ask Pet AI Chat Advisor',
           'Scan Prescription Labels → Auto Daily Meds',
@@ -285,7 +302,7 @@ export function PetAiPlanBanner({
             href={resolvedCheckoutUrl}
             target="_blank"
             rel="noopener noreferrer"
-            onClick={onMarkCheckoutOpened}
+            onClick={(e) => handleCheckoutAnchorClick(e, resolvedCheckoutUrl)}
             className="min-h-[50px] px-6 rounded-2xl bg-[#FACC15] hover:bg-[#FDE047] text-[#111111] text-sm font-extrabold inline-flex items-center gap-2 transition-colors"
           >
             <CreditCard className="w-4 h-4" />

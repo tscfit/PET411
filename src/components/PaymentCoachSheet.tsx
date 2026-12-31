@@ -10,7 +10,13 @@ import {
   ShieldCheck,
   Sparkles,
 } from 'lucide-react';
+import { auth } from '../firebase';
 import type { PetAiBillingStatus } from '../hooks/usePetAiSubscription';
+import { isNativeMobileApp, resolveMobileWebBase } from '../lib/mobileAuth';
+import {
+  buildClientStripePaymentLink,
+  openExternalCheckoutUrl,
+} from '../lib/stripePaymentLink';
 import { BottomSheet } from './BottomSheet';
 import { formatTrialCountdown } from './PetAiPaywallCard';
 
@@ -74,8 +80,27 @@ export function PaymentCoachSheet({
 
   const isActive = billing?.status === 'active';
   const isTrial = billing?.status === 'trial';
-  const resolvedCheckoutUrl = checkoutUrl || billing?.directCheckoutUrl || '';
-  const returnRedirectUrl = `${window.location.origin}/?billing=success&session_id={CHECKOUT_SESSION_ID}`;
+  const resolvedCheckoutUrl =
+    checkoutUrl ||
+    billing?.directCheckoutUrl ||
+    buildClientStripePaymentLink(auth.currentUser?.uid, userEmail || auth.currentUser?.email);
+  const webOrigin = isNativeMobileApp() ? resolveMobileWebBase() : window.location.origin;
+  const returnRedirectUrl = `${webOrigin}/?billing=success&session_id={CHECKOUT_SESSION_ID}`;
+
+  const handleStripeLinkClick = (e: React.MouseEvent<HTMLAnchorElement>, url: string) => {
+    onMarkCheckoutOpened();
+    if (isNativeMobileApp()) {
+      e.preventDefault();
+      void openExternalCheckoutUrl(url);
+    }
+  };
+
+  const handlePortalLinkClick = (e: React.MouseEvent<HTMLAnchorElement>, url: string) => {
+    if (isNativeMobileApp()) {
+      e.preventDefault();
+      void openExternalCheckoutUrl(url);
+    }
+  };
 
   return (
     <BottomSheet
@@ -95,7 +120,7 @@ export function PaymentCoachSheet({
             type="button"
             disabled={loading}
             onClick={() => void onRefreshStatus(true)}
-            className="min-h-[34px] px-3 rounded-xl bg-white/12 hover:bg-white/20 text-[11px] font-bold text-white inline-flex items-center gap-1.5 disabled:opacity-60"
+            className="min-h-[44px] px-3.5 rounded-xl bg-white/12 hover:bg-white/20 text-xs font-bold text-white inline-flex items-center gap-1.5 disabled:opacity-60"
           >
             <RefreshCw className={`w-3.5 h-3.5 text-[#FACC15] ${loading ? 'animate-spin' : ''}`} />
             Refresh
@@ -106,14 +131,14 @@ export function PaymentCoachSheet({
           <div className="flex items-start gap-2.5 rounded-xl bg-white/8 px-3 py-2.5">
             <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
             <div className="min-w-0">
-              <p className="font-bold text-white">
+              <p className="font-bold text-white text-sm">
                 {isActive
                   ? 'Pet AI Active — $1.99/month'
                   : isTrial
                     ? `24-Hour Free Trial (${formatTrialCountdown(liveRemainingMs)} left)`
                     : '24-Hour Free Trial Ended — Ready to Unlock'}
               </p>
-              <p className="text-[11px] text-white/75 truncate">
+              <p className="text-xs text-white/75 truncate">
                 Account: {userEmail || 'Signed in'}
               </p>
             </div>
@@ -122,8 +147,8 @@ export function PaymentCoachSheet({
           <div className="flex items-start gap-2.5 rounded-xl bg-white/8 px-3 py-2.5">
             <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
             <div className="min-w-0">
-              <p className="font-bold text-white">Stripe Checkout Connected (Tscfit Account)</p>
-              <p className="text-[11px] text-white/75 leading-relaxed mt-0.5">
+              <p className="font-bold text-white text-sm">Stripe Checkout Connected (Tscfit Account)</p>
+              <p className="text-xs text-white/75 leading-relaxed mt-0.5">
                 Accepts Credit/Debit Cards, Apple Pay, Google Pay &amp; Link — routed directly to
                 the same Stripe account as TSCFIT.
               </p>
@@ -136,12 +161,12 @@ export function PaymentCoachSheet({
       <section className="rounded-2xl bg-[#FEF9C3] border-2 border-[#111111] p-4 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div>
-            <p className="font-display text-sm font-extrabold text-[#111111]">
+            <p className="font-display text-base font-extrabold text-[#111111]">
               {isActive ? 'All Pet AI Tools Are Unlocked' : 'Unlock Unlimited Pet AI'}
             </p>
-            <p className="text-xs text-[#52524B]">
+            <p className="text-sm text-[#52524B]">
               {isActive
-                ? 'Food & Lowest Prices, Photo Weight Check, Care Videos, Ask AI & Rx Label Scanner.'
+                ? 'Food & Lowest Prices, Measured Weight Log, Care Videos, Ask AI & Rx Label Scanner.'
                 : 'Step 1: Pay $1.99/mo via Stripe · Step 2: Tap Unlock Pet AI Now.'}
             </p>
           </div>
@@ -158,6 +183,7 @@ export function PaymentCoachSheet({
                   href={portalUrl}
                   target="_blank"
                   rel="noopener noreferrer"
+                  onClick={(e) => handlePortalLinkClick(e, portalUrl)}
                   className="w-full min-h-[48px] px-4 rounded-xl bg-[#111111] text-[#FACC15] text-sm font-extrabold inline-flex items-center justify-center gap-2"
                 >
                   Open Stripe Billing Portal
@@ -174,9 +200,9 @@ export function PaymentCoachSheet({
                 </button>
               )
             ) : (
-              <div className="rounded-xl bg-white border border-black/15 p-3 text-xs text-[#111111] space-y-1">
+              <div className="rounded-xl bg-white border border-black/15 p-3.5 text-sm text-[#111111] space-y-1">
                 <p className="font-bold">Subscription Active</p>
-                <p className="text-[11px] text-[#52524B] leading-relaxed">
+                <p className="text-xs text-[#52524B] leading-relaxed">
                   You can use every Pet AI feature right now. To update a card or cancel anytime,
                   use the Manage Subscription link in your Stripe receipt email.
                 </p>
@@ -191,7 +217,7 @@ export function PaymentCoachSheet({
                   href={resolvedCheckoutUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  onClick={onMarkCheckoutOpened}
+                  onClick={(e) => handleStripeLinkClick(e, resolvedCheckoutUrl)}
                   className="w-full min-h-[52px] px-5 rounded-2xl bg-[#111111] hover:bg-[#262626] text-[#FACC15] text-sm font-extrabold flex items-center justify-center gap-2 transition-colors"
                 >
                   <CreditCard className="w-4 h-4" />
@@ -210,7 +236,7 @@ export function PaymentCoachSheet({
                 <button
                   type="button"
                   onClick={() => void handleCopy(resolvedCheckoutUrl)}
-                  className="w-full min-h-[42px] px-3 rounded-xl bg-white border border-[#111111]/20 text-xs font-bold text-[#111111] inline-flex items-center justify-center gap-1.5"
+                  className="w-full min-h-[46px] px-3 rounded-xl bg-white border border-[#111111]/20 text-xs font-bold text-[#111111] inline-flex items-center justify-center gap-1.5"
                 >
                   {copiedValue === resolvedCheckoutUrl ? (
                     <>
@@ -241,7 +267,7 @@ export function PaymentCoachSheet({
       </section>
 
       {billingNotice && (
-        <p className="text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl px-3.5 py-2.5 flex items-center gap-2">
+        <p className="text-sm font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl px-3.5 py-2.5 flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 shrink-0" />
           {billingNotice}
         </p>
@@ -249,7 +275,7 @@ export function PaymentCoachSheet({
 
       {billingError && (
         <p
-          className="text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-xl px-3.5 py-2.5"
+          className="text-sm font-semibold text-red-700 bg-red-50 border border-red-200 rounded-xl px-3.5 py-2.5"
           role="alert"
         >
           {billingError}
@@ -258,23 +284,23 @@ export function PaymentCoachSheet({
 
       {/* 3. Clean Optional Owner Tip (Auto-Redirect Back from Stripe) */}
       <details className="rounded-2xl bg-white border border-black/12 p-3.5 text-xs">
-        <summary className="font-display font-bold text-[#111111] cursor-pointer flex items-center gap-2">
-          <HelpCircle className="w-4 h-4 text-[#52524B]" />
+        <summary className="font-display text-sm font-bold text-[#111111] cursor-pointer flex items-center gap-2 min-h-[36px]">
+          <HelpCircle className="w-4 h-4 text-[#52524B] shrink-0" />
           Owner Tip: Auto-Return URL for Your Stripe Payment Link
         </summary>
         <div className="mt-3 space-y-2 text-[#52524B]">
-          <p className="leading-relaxed">
+          <p className="leading-relaxed text-sm">
             Want Stripe to send customers straight back into PET411 automatically right after they
             pay? Edit your Stripe Payment Link → <strong>After payment → Redirect</strong> and paste:
           </p>
           <div className="flex items-center gap-2">
-            <code className="flex-1 min-w-0 truncate rounded-lg bg-[#FEFCE8] border border-black/10 px-2.5 py-1.5 font-mono-num text-[10px] text-[#111111]">
+            <code className="flex-1 min-w-0 truncate rounded-lg bg-[#FEFCE8] border border-black/10 px-2.5 py-2 font-mono-num text-xs text-[#111111]">
               {returnRedirectUrl}
             </code>
             <button
               type="button"
               onClick={() => void handleCopy(returnRedirectUrl)}
-              className="min-h-[34px] px-2.5 rounded-lg bg-[#111111] text-[#FACC15] text-[11px] font-bold inline-flex items-center gap-1 shrink-0"
+              className="min-h-[44px] px-3 rounded-lg bg-[#111111] text-[#FACC15] text-xs font-bold inline-flex items-center gap-1 shrink-0"
             >
               {copiedValue === returnRedirectUrl ? (
                 <>

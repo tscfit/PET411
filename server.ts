@@ -823,6 +823,7 @@ async function startServer() {
         origin === 'capacitor://localhost')
     ) {
       res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
       res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
       res.setHeader('Access-Control-Allow-Headers', 'Authorization,Content-Type');
       if (req.method === 'OPTIONS') {
@@ -1051,7 +1052,7 @@ async function startServer() {
         params.set('line_items[0][price_data][product_data][name]', 'PET411 Pet AI Monthly');
         params.set(
           'line_items[0][price_data][product_data][description]',
-          'Unlimited Pet AI Food & Play Plans, Photo Weight Checks, Care Videos, Ask Pet AI & Rx Label Scanner.',
+          'Unlimited Pet AI Food & Play Plans, Breed Info & Care Guides, Care Videos, Ask Pet AI & Rx Label Scanner.',
         );
         params.set('line_items[0][quantity]', '1');
       }
