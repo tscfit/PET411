@@ -3,6 +3,7 @@ import type { GroomingCategory, PetSpecies } from '../types/pet411';
 export type AdaptiveTileIcon =
   | 'utensils'
   | 'camera'
+  | 'scale'
   | 'video'
   | 'chat'
   | 'sun'
@@ -13,7 +14,7 @@ export type AdaptiveTileIcon =
   | 'heart';
 
 export interface SpeciesQuickTile {
-  section: 'plan' | 'photo' | 'videos' | 'chat';
+  section: 'plan' | 'photo' | 'weight' | 'videos' | 'chat';
   title: string;
   subtitle: string;
   icon: AdaptiveTileIcon;
@@ -76,13 +77,13 @@ export const SPECIES_THEMES: Record<PetSpecies, SpeciesTheme> = {
     ink: '#111111',
     muted: '#52524B',
     themeColorMeta: '#111111',
-    presetPhotoUrl: '/src/assets/images/pet_dog_golden_1798691225168.jpg',
+    presetPhotoUrl: '/pets/dog-400.webp',
     defaultWeightUnit: 'lb',
     quickTiles: [
-      { section: 'plan', title: 'Walks & Meals', subtitle: 'Daily food & exercise plan', icon: 'footprints' },
-      { section: 'photo', title: 'Breed Weight Check', subtitle: 'Snap photo to compare', icon: 'camera' },
-      { section: 'videos', title: 'Dog Care & Tricks', subtitle: 'Popular training videos', icon: 'video' },
-      { section: 'chat', title: 'Ask Dog AI', subtitle: 'Safe treats & dog tips', icon: 'chat' },
+      { section: 'plan', title: 'Walks & Meals', subtitle: 'Daily food and exercise routine guide', icon: 'footprints' },
+      { section: 'weight', title: 'Weight Log', subtitle: 'Record measured weight and track changes', icon: 'scale' },
+      { section: 'videos', title: 'Dog Care & Tricks', subtitle: 'Brushing, walking, and training videos', icon: 'video' },
+      { section: 'chat', title: 'Ask Dog Care Q&A', subtitle: 'General dog care tips (not vet advice)', icon: 'chat' },
     ],
     groomingTemplates: [
       { title: 'Warm Oatmeal Bath', category: 'bath', intervalDays: 21, notes: 'Use gentle coat shampoo and dry ears thoroughly.' },
@@ -107,13 +108,13 @@ export const SPECIES_THEMES: Record<PetSpecies, SpeciesTheme> = {
     ink: '#111111',
     muted: '#57534E',
     themeColorMeta: '#111111',
-    presetPhotoUrl: '/src/assets/images/pet_cat_shorthair_1798691226884.jpg',
+    presetPhotoUrl: '/pets/cat-400.webp',
     defaultWeightUnit: 'lb',
     quickTiles: [
-      { section: 'plan', title: 'Cat Meals & Play', subtitle: 'Portions & indoor play', icon: 'utensils' },
-      { section: 'photo', title: 'Cat Body Score', subtitle: 'Check healthy weight', icon: 'camera' },
-      { section: 'videos', title: 'Cat Care Videos', subtitle: 'Litter, brush & behavior', icon: 'video' },
-      { section: 'chat', title: 'Ask Cat AI', subtitle: 'Hairballs, food & habits', icon: 'chat' },
+      { section: 'plan', title: 'Cat Meals & Play', subtitle: 'Hydration, meals, and indoor play guide', icon: 'utensils' },
+      { section: 'weight', title: 'Weight Log', subtitle: 'Record measured weight and track changes', icon: 'scale' },
+      { section: 'videos', title: 'Cat Care Videos', subtitle: 'Litter care, brushing, and play guides', icon: 'video' },
+      { section: 'chat', title: 'Ask Cat Care Q&A', subtitle: 'General cat care tips (not vet advice)', icon: 'chat' },
     ],
     groomingTemplates: [
       { title: 'Claw Tip Trim', category: 'nails', intervalDays: 14, notes: 'Trim front and dewclaw tips while relaxed.' },
@@ -138,13 +139,13 @@ export const SPECIES_THEMES: Record<PetSpecies, SpeciesTheme> = {
     ink: '#111111',
     muted: '#52524B',
     themeColorMeta: '#111111',
-    presetPhotoUrl: '/src/assets/images/pet_bird_conure_1798691227663.jpg',
+    presetPhotoUrl: '/pets/bird-400.webp',
     defaultWeightUnit: 'kg',
     quickTiles: [
-      { section: 'plan', title: 'Fresh Chop & Flight', subtitle: 'Pellets, veggies & play', icon: 'feather' },
-      { section: 'photo', title: 'Species & Weight ID', subtitle: 'Snap bird photo to check', icon: 'camera' },
-      { section: 'videos', title: 'Bird Care Videos', subtitle: 'Taming, perches & baths', icon: 'video' },
-      { section: 'chat', title: 'Ask Bird AI', subtitle: 'Safe fruits & beak care', icon: 'chat' },
+      { section: 'plan', title: 'Fresh Chop & Flight', subtitle: 'Pellets, produce, and enrichment guide', icon: 'feather' },
+      { section: 'weight', title: 'Weight Log', subtitle: 'Record measured weight and track changes', icon: 'scale' },
+      { section: 'videos', title: 'Bird Care Videos', subtitle: 'Perch setup, mist baths, and foraging', icon: 'video' },
+      { section: 'chat', title: 'Ask Bird Care Q&A', subtitle: 'General bird care tips (not vet advice)', icon: 'chat' },
     ],
     groomingTemplates: [
       { title: 'Cage Liner & Perch Sanitize', category: 'habitat', intervalDays: 3, notes: 'Replace paper liner and scrub natural perches.' },
@@ -169,13 +170,13 @@ export const SPECIES_THEMES: Record<PetSpecies, SpeciesTheme> = {
     ink: '#111111',
     muted: '#52524B',
     themeColorMeta: '#111111',
-    presetPhotoUrl: '/src/assets/images/pet_reptile_gecko_1798691227560.jpg',
+    presetPhotoUrl: '/pets/reptile-400.webp',
     defaultWeightUnit: 'kg',
     quickTiles: [
-      { section: 'plan', title: 'Diet, Heat & UVB', subtitle: 'Feeders, greens & basking', icon: 'sun' },
-      { section: 'photo', title: 'Morph & Tail Check', subtitle: 'Photo body & weight scan', icon: 'camera' },
-      { section: 'videos', title: 'Terrarium Videos', subtitle: 'Habitat & shedding guides', icon: 'video' },
-      { section: 'chat', title: 'Ask Reptile AI', subtitle: 'Humidity, temps & sheds', icon: 'chat' },
+      { section: 'plan', title: 'Diet, Heat & UVB', subtitle: 'Habitat temps, feeders, and greens guide', icon: 'sun' },
+      { section: 'weight', title: 'Weight Log', subtitle: 'Record measured weight and track changes', icon: 'scale' },
+      { section: 'videos', title: 'Terrarium Videos', subtitle: 'Habitat setup and shed care guides', icon: 'video' },
+      { section: 'chat', title: 'Ask Reptile Care Q&A', subtitle: 'General habitat tips (not vet advice)', icon: 'chat' },
     ],
     groomingTemplates: [
       { title: 'Terrarium Spot Clean & Water Refresh', category: 'habitat', intervalDays: 3, notes: 'Remove waste and sanitize drinking dish.' },
@@ -203,10 +204,10 @@ export const SPECIES_THEMES: Record<PetSpecies, SpeciesTheme> = {
     presetPhotoUrl: '',
     defaultWeightUnit: 'kg',
     quickTiles: [
-      { section: 'plan', title: 'Tank Feed & Water', subtitle: 'Portions & tank routine', icon: 'droplets' },
-      { section: 'photo', title: 'Fish Species Scan', subtitle: 'Photo ID & size baseline', icon: 'camera' },
-      { section: 'videos', title: 'Aquarium Videos', subtitle: 'Water changes & filters', icon: 'video' },
-      { section: 'chat', title: 'Ask Aquarium AI', subtitle: 'pH levels & tank mates', icon: 'chat' },
+      { section: 'plan', title: 'Tank Feed & Water', subtitle: 'Feeding portions and tank routine guide', icon: 'droplets' },
+      { section: 'weight', title: 'Weight & Size Log', subtitle: 'Record measured notes and track changes', icon: 'scale' },
+      { section: 'videos', title: 'Aquarium Videos', subtitle: 'Water changes and filter care guides', icon: 'video' },
+      { section: 'chat', title: 'Ask Aquarium Q&A', subtitle: 'General tank care info (not vet advice)', icon: 'chat' },
     ],
     groomingTemplates: [
       { title: '25% Partial Water Change', category: 'habitat', intervalDays: 7, notes: 'Match temperature and dose water conditioner.' },
@@ -231,13 +232,13 @@ export const SPECIES_THEMES: Record<PetSpecies, SpeciesTheme> = {
     ink: '#111111',
     muted: '#52524B',
     themeColorMeta: '#111111',
-    presetPhotoUrl: '/src/assets/images/pet_rabbit_lop_1798691227004.jpg',
+    presetPhotoUrl: '/pets/rabbit-400.webp',
     defaultWeightUnit: 'lb',
     quickTiles: [
-      { section: 'plan', title: 'Hay, Greens & Hop', subtitle: 'Timothy hay & play plan', icon: 'leaf' },
-      { section: 'photo', title: 'Bunny Weight Check', subtitle: 'Healthy breed weight', icon: 'camera' },
-      { section: 'videos', title: 'Bunny Care Videos', subtitle: 'Litter & bonding guides', icon: 'video' },
-      { section: 'chat', title: 'Ask Bunny AI', subtitle: 'Safe greens & chew toys', icon: 'chat' },
+      { section: 'plan', title: 'Hay, Greens & Hop', subtitle: 'Timothy hay and daily play guide', icon: 'leaf' },
+      { section: 'weight', title: 'Weight Log', subtitle: 'Record measured weight and track changes', icon: 'scale' },
+      { section: 'videos', title: 'Bunny Care Videos', subtitle: 'Brushing, litter, and bonding guides', icon: 'video' },
+      { section: 'chat', title: 'Ask Bunny Care Q&A', subtitle: 'General rabbit tips (not vet advice)', icon: 'chat' },
     ],
     groomingTemplates: [
       { title: 'Gentle Coat Brushing', category: 'brushing', intervalDays: 3, notes: 'Prevent wool block during molting seasons.' },
@@ -265,10 +266,10 @@ export const SPECIES_THEMES: Record<PetSpecies, SpeciesTheme> = {
     presetPhotoUrl: '',
     defaultWeightUnit: 'lb',
     quickTiles: [
-      { section: 'plan', title: 'Forage & Exercise', subtitle: 'Hay, grain & turnout plan', icon: 'heart' },
-      { section: 'photo', title: 'Body Score Scan', subtitle: 'Photo weight baseline', icon: 'camera' },
-      { section: 'videos', title: 'Horse Care Videos', subtitle: 'Hoof, brush & barn tips', icon: 'video' },
-      { section: 'chat', title: 'Ask Horse AI', subtitle: 'Feed, hooves & wellness', icon: 'chat' },
+      { section: 'plan', title: 'Forage & Exercise', subtitle: 'Hay, hydration, and turnout guide', icon: 'heart' },
+      { section: 'weight', title: 'Weight Log', subtitle: 'Record measured weight and track changes', icon: 'scale' },
+      { section: 'videos', title: 'Horse Care Videos', subtitle: 'Hoof picking and grooming guides', icon: 'video' },
+      { section: 'chat', title: 'Ask Horse Care Q&A', subtitle: 'General barn care info (not vet advice)', icon: 'chat' },
     ],
     groomingTemplates: [
       { title: 'Hoof Pick & Thrush Check', category: 'hoof_coat', intervalDays: 1, notes: 'Clear frogs and inspect shoes or hoof walls.' },
@@ -296,10 +297,10 @@ export const SPECIES_THEMES: Record<PetSpecies, SpeciesTheme> = {
     presetPhotoUrl: '',
     defaultWeightUnit: 'kg',
     quickTiles: [
-      { section: 'plan', title: 'Food & Play Plan', subtitle: 'Tailored diet & activity', icon: 'utensils' },
-      { section: 'photo', title: 'Photo Weight Check', subtitle: 'Snap photo to compare', icon: 'camera' },
-      { section: 'videos', title: 'Care Videos', subtitle: 'Top species care guides', icon: 'video' },
-      { section: 'chat', title: 'Ask Pet AI', subtitle: 'Friendly care answers', icon: 'chat' },
+      { section: 'plan', title: 'Food & Play Plan', subtitle: 'General diet and daily care guide', icon: 'utensils' },
+      { section: 'weight', title: 'Weight Log', subtitle: 'Record measured weight and track changes', icon: 'scale' },
+      { section: 'videos', title: 'Care Videos', subtitle: 'Species grooming and habitat guides', icon: 'video' },
+      { section: 'chat', title: 'Ask Pet Care Q&A', subtitle: 'General care info (not vet advice)', icon: 'chat' },
     ],
     groomingTemplates: [
       { title: 'Enclosure / Habitat Cleaning', category: 'habitat', intervalDays: 7, notes: 'Clean bedding, surfaces, and feeding bowls.' },
@@ -397,10 +398,10 @@ export function getAdaptiveQuickTiles(
   if (species === 'custom' && customSpecies?.trim()) {
     const label = customSpecies.trim();
     return [
-      { section: 'plan', title: `${label} Food & Play`, subtitle: 'Custom diet & daily care', icon: 'utensils' },
-      { section: 'photo', title: 'Photo Weight Check', subtitle: `${label} weight baseline`, icon: 'camera' },
+      { section: 'plan', title: `${label} Food & Play`, subtitle: 'General diet and daily care guide', icon: 'utensils' },
+      { section: 'weight', title: 'Weight Log', subtitle: 'Record measured weight and track changes', icon: 'scale' },
       { section: 'videos', title: `${label} Videos`, subtitle: `Top ${label} care guides`, icon: 'video' },
-      { section: 'chat', title: `Ask ${label} AI`, subtitle: 'Friendly care answers', icon: 'chat' },
+      { section: 'chat', title: `Ask ${label} Q&A`, subtitle: 'General care info (not vet advice)', icon: 'chat' },
     ];
   }
   if (breed?.trim()) {

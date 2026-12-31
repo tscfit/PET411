@@ -98,10 +98,11 @@ export async function syncNativeReminders(params: {
       for (const slot of med.doseTimes) {
         const [hour, minute] = slot.split(':').map(Number);
         if (Number.isNaN(hour) || Number.isNaN(minute)) continue;
+        // Privacy & family-safety rule: never display medication names or dosages on lock screens.
         notifications.push({
           id: hashToPositiveInt(`med_${med.id}_${slot}`),
-          title: `PET411 · ${petName} medication due`,
-          body: `${med.name} (${med.dosage}) scheduled for ${slot}.`,
+          title: `PET411 · Adult care reminder for ${petName}`,
+          body: `Scheduled adult reminder at ${slot}. Unlock Adult Mode in PET411 to view details.`,
           schedule: { on: { hour, minute }, repeats: true },
         });
       }
@@ -115,7 +116,7 @@ export async function syncNativeReminders(params: {
         const petName = petMap.get(task.petId) ?? 'Your pet';
         notifications.push({
           id: hashToPositiveInt(`groom_${task.id}`),
-          title: `PET411 · ${petName} grooming reminder`,
+          title: `PET411 · ${petName} care reminder`,
           body: `${task.title} is due today.`,
           schedule: { at: fireAt },
         });
@@ -129,10 +130,11 @@ export async function syncNativeReminders(params: {
       const fireAt = new Date(y, (m || 1) - 1, d || 1, Math.max(0, (hh || 9) - 2), mm || 0, 0);
       if (fireAt.getTime() > Date.now()) {
         const petName = petMap.get(appt.petId) ?? 'Your pet';
+        // Privacy & family-safety rule: keep clinical appointment titles inside Adult Mode.
         notifications.push({
           id: hashToPositiveInt(`appt_${appt.id}`),
-          title: `PET411 · Vet visit for ${petName}`,
-          body: `${appt.title} at ${appt.clinicName} (${appt.time || 'today'}).`,
+          title: `PET411 · Upcoming vet reminder for ${petName}`,
+          body: `An adult-managed vet visit is scheduled (${appt.time || 'today'}). Unlock Adult Mode in PET411 for details.`,
           schedule: { at: fireAt },
         });
       }

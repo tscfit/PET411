@@ -51,6 +51,7 @@ export function GroomingScreen({
   const [sheetOpen, setSheetOpen] = useState(false);
   const [editingTask, setEditingTask] = useState<GroomingTask | null>(null);
   const [completingId, setCompletingId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState('');
 
   // Form state
   const [title, setTitle] = useState('');
@@ -152,9 +153,17 @@ export function GroomingScreen({
   };
 
   const handleComplete = async (task: GroomingTask) => {
+    if (completingId) return;
     setCompletingId(task.id);
+    setActionError('');
     try {
       await onCompleteTask(task);
+    } catch (err) {
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : 'Could not save completion right now. Check your connection and try again.',
+      );
     } finally {
       setCompletingId(null);
     }
@@ -168,7 +177,7 @@ export function GroomingScreen({
           <h1 className="font-display text-2xl font-extrabold tracking-tight text-[var(--species-ink)]">
             Care &amp; Grooming
           </h1>
-          <p className="text-xs text-[var(--species-muted)] mt-0.5">
+          <p className="text-sm text-[var(--species-muted)] mt-0.5">
             Easy daily care &amp; cleaning routines for {pet.name}
           </p>
         </div>
@@ -183,7 +192,16 @@ export function GroomingScreen({
         </button>
       </div>
 
-      {/* Segmented Switch */}
+      {actionError && (
+        <div
+          role="alert"
+          className="rounded-2xl bg-red-50 border border-red-200 px-4 py-3 text-sm font-semibold text-red-900"
+        >
+          {actionError}
+        </div>
+      )}
+
+      {/* Segmented Switch (>= 48px touch targets) */}
       <div
         className="inline-flex p-1 rounded-xl border"
         style={{ backgroundColor: 'var(--species-surface-subtle)', borderColor: 'var(--species-border)' }}
@@ -191,21 +209,21 @@ export function GroomingScreen({
         <button
           type="button"
           onClick={() => setViewMode('tasks')}
-          className={`min-h-[40px] px-4 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap ${
+          className={`min-h-[48px] px-4 rounded-lg text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap ${
             viewMode === 'tasks' ? 'bg-white text-[var(--species-ink)] shadow-xs' : 'text-[var(--species-muted)]'
           }`}
         >
-          <Scissors className="w-3.5 h-3.5" />
+          <Scissors className="w-4 h-4" />
           Scheduled ({petTasks.length})
         </button>
         <button
           type="button"
           onClick={() => setViewMode('history')}
-          className={`min-h-[40px] px-4 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap ${
+          className={`min-h-[48px] px-4 rounded-lg text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap ${
             viewMode === 'history' ? 'bg-white text-[var(--species-ink)] shadow-xs' : 'text-[var(--species-muted)]'
           }`}
         >
-          <History className="w-3.5 h-3.5" />
+          <History className="w-4 h-4" />
           Completion Log ({petLogs.length})
         </button>
       </div>
@@ -256,7 +274,7 @@ export function GroomingScreen({
                           type="button"
                           onClick={() => openEditSheet(task)}
                           aria-label={`Edit ${task.title}`}
-                          className="min-h-[44px] min-w-[44px] -mr-2 -mt-1 rounded-xl flex items-center justify-center text-[var(--species-muted)] hover:bg-black/5"
+                          className="min-h-[48px] min-w-[48px] -mr-2 -mt-1 rounded-xl flex items-center justify-center text-[var(--species-muted)] hover:bg-black/5"
                         >
                           <Edit3 className="w-4 h-4" />
                         </button>

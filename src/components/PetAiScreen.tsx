@@ -54,6 +54,7 @@ interface PetAiScreenProps {
   pet: Pet;
   medications: Medication[];
   groomingTasks: GroomingTask[];
+  adultMode?: boolean;
   initialSubTab?: PetAiSubTab;
   billing: PetAiBillingStatus | null;
   billingLoading: boolean;
@@ -71,6 +72,7 @@ interface PetAiScreenProps {
   onRefreshBilling: (forceStripeRefresh?: boolean) => Promise<void>;
   onOpenBillingPortal: () => Promise<void>;
   onOpenPaymentCoach: () => void;
+  onOpenWeightLog?: () => void;
   onApplyPhotoBaseline: (
     pet: Pet,
     id: PetPhotoIdentification,
@@ -142,6 +144,7 @@ export function PetAiScreen({
   pet,
   medications,
   groomingTasks,
+  adultMode = false,
   initialSubTab = 'chat',
   billing,
   billingLoading,
@@ -159,6 +162,7 @@ export function PetAiScreen({
   onRefreshBilling,
   onOpenBillingPortal,
   onOpenPaymentCoach,
+  onOpenWeightLog,
   onApplyPhotoBaseline,
 }: PetAiScreenProps) {
   const [subTab, setSubTab] = useState<PetAiSubTab>(initialSubTab);
@@ -475,6 +479,7 @@ export function PetAiScreen({
           pet: petContextPayload,
           goal: planGoal,
           dietaryPreference: dietPref,
+          adultMode,
         }),
       });
       const data = (await res.json()) as { plan?: PetAiCarePlan; error?: string };
@@ -690,6 +695,7 @@ export function PetAiScreen({
           messages: priorMessages.map((m) => ({ role: m.role, text: m.text })),
           question: clean,
           voiceMode: voiceReplyEnabled,
+          adultMode,
         }),
       });
       const data = (await res.json()) as { reply?: string; error?: string };
@@ -1031,13 +1037,41 @@ export function PetAiScreen({
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="font-display text-2xl font-extrabold tracking-tight text-[var(--species-ink)]">
-            Pet AI · Voice &amp; Text
+            Pet Care Q&amp;A &amp; Guides
           </h1>
-          <p className="text-xs text-[var(--species-muted)] mt-0.5">
-            Ask by voice or text, plus food plans, photo weight checks &amp; videos for {pet.name} ·{' '}
-            {pet.breed || speciesDisplay}
+          <p className="text-sm text-[var(--species-muted)] mt-0.5">
+            General pet-care information for {pet.name} · {pet.breed || speciesDisplay}
             {pet.weight > 0 ? ` · ${pet.weight} ${pet.weightUnit}` : ''}
           </p>
+        </div>
+        {onOpenWeightLog && (
+          <button
+            type="button"
+            onClick={onOpenWeightLog}
+            className="min-h-[48px] px-4 rounded-2xl bg-[#FACC15] text-[#111111] border-2 border-[#111111] text-sm font-extrabold inline-flex items-center gap-2 hover:bg-[#FDE047]"
+          >
+            <Scale className="w-4 h-4" />
+            Weight Log
+          </button>
+        )}
+      </div>
+
+      {/* Prominent General Pet-Care AI Disclaimer */}
+      <div
+        role="note"
+        className="rounded-2xl bg-[#FEFCE8] border border-amber-300 px-4 py-3 text-sm text-[#111111] leading-relaxed flex items-start gap-2.5"
+      >
+        <AlertCircle className="w-5 h-5 text-amber-800 shrink-0 mt-0.5" />
+        <div>
+          <strong>General pet-care information only:</strong> AI can make mistakes and is{' '}
+          <strong>not for medical diagnosis, medication dosing, weight measurement, or emergencies</strong>.
+          {!adultMode && (
+            <span>
+              {' '}
+              Supervised mode is active: adult medical notes and medications are excluded from AI
+              context.
+            </span>
+          )}
         </div>
       </div>
 
@@ -1070,9 +1104,9 @@ export function PetAiScreen({
       >
         {(
           [
-            { id: 'chat', label: 'Ask AI · Voice', icon: Mic },
+            { id: 'chat', label: 'Ask Care Q&A', icon: Mic },
             { id: 'plan', label: 'Food & Play', icon: Utensils },
-            { id: 'photo', label: 'Photo Weight', icon: Camera },
+            { id: 'photo', label: 'Breed Info Photo', icon: Camera },
             { id: 'videos', label: 'Videos', icon: Video },
           ] as const
         ).map((tab) => {
@@ -1430,7 +1464,7 @@ export function PetAiScreen({
         </div>
       )}
 
-      {/* SUB-TAB 2: PHOTO IDENTIFY & WEIGHT CONTROL BASELINE */}
+      {/* SUB-TAB 2: GENERAL BREED / SPECIES PHOTO INFO (NOT WEIGHT MEASUREMENT) */}
       {subTab === 'photo' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
           {/* Upload Panel */}
@@ -1438,16 +1472,26 @@ export function PetAiScreen({
             className="lg:col-span-5 bg-white rounded-3xl p-5 border space-y-4"
             style={{ borderColor: 'var(--species-border)' }}
           >
-            <div className="space-y-1">
-              <h2 className="font-display text-base font-bold text-[var(--species-ink)] flex items-center gap-2">
+            <div className="space-y-1.5">
+              <h2 className="font-display text-lg font-bold text-[var(--species-ink)] flex items-center gap-2">
                 <Camera className="w-4 h-4" style={{ color: 'var(--species-accent)' }} />
-                Identify Pet &amp; Weight Baseline
+                General Breed &amp; Species Photo Info
               </h2>
-              <p className="text-xs text-[var(--species-muted)] leading-relaxed">
-                Take a live photo or upload a clear side/full-body photo of {pet.name} to identify
-                species/breed, establish a healthy baseline weight range, and compare against{' '}
-                {pet.name}’s current weight (
-                {pet.weight > 0 ? `${pet.weight} ${pet.weightUnit}` : 'not set yet'}).
+              <p className="text-sm text-[var(--species-muted)] leading-relaxed">
+                Optional visual helper for general species or breed information. A photo cannot
+                measure weight or diagnose health—use the{' '}
+                {onOpenWeightLog ? (
+                  <button
+                    type="button"
+                    onClick={onOpenWeightLog}
+                    className="underline font-bold text-[#111111]"
+                  >
+                    Weight Log
+                  </button>
+                ) : (
+                  'Weight Log'
+                )}{' '}
+                with a real scale to track {pet.name}’s measured weight.
               </p>
             </div>
 
@@ -1455,15 +1499,15 @@ export function PetAiScreen({
               <div className="relative aspect-[4/3] rounded-2xl overflow-hidden border border-black/10 bg-black/5">
                 <img
                   src={photoPreview}
-                  alt="Pet photo for baseline weight identification"
+                  alt="Pet photo for general breed information"
                   referrerPolicy="no-referrer"
                   className="w-full h-full object-cover"
                 />
                 {(loadingPhoto || identifying) && (
                   <div className="absolute inset-0 bg-black/55 flex flex-col items-center justify-center gap-2 text-white p-4 text-center">
                     <Loader2 className="w-7 h-7 animate-spin text-[#FACC15]" />
-                    <p className="text-xs font-extrabold text-[#FACC15]">
-                      {loadingPhoto ? 'Preparing photo...' : `Analyzing ${pet.name}'s breed & healthy weight...`}
+                    <p className="text-sm font-extrabold text-[#FACC15]">
+                      {loadingPhoto ? 'Preparing photo...' : `Looking up general breed info for ${pet.name}...`}
                     </p>
                   </div>
                 )}
@@ -1474,11 +1518,11 @@ export function PetAiScreen({
                   {loadingPhoto ? <Loader2 className="w-6 h-6 animate-spin" /> : <Camera className="w-6 h-6" />}
                 </div>
                 <div className="space-y-0.5">
-                  <p className="font-display text-sm font-bold text-[var(--species-ink)]">
+                  <p className="font-display text-base font-bold text-[var(--species-ink)]">
                     {loadingPhoto ? 'Loading your pet photo...' : `Snap or Upload ${pet.name}’s Photo`}
                   </p>
-                  <p className="text-xs text-[var(--species-muted)]">
-                    Works for dogs, cats, birds, reptiles, rabbits, horses &amp; more
+                  <p className="text-sm text-[var(--species-muted)]">
+                    General species &amp; breed info only — not a scale or veterinary exam
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
@@ -1486,14 +1530,14 @@ export function PetAiScreen({
                     type="button"
                     disabled={loadingPhoto}
                     onClick={() => setCameraOpen(true)}
-                    className="min-h-[44px] px-4 rounded-xl bg-[#FACC15] text-[#111111] border border-[#111111] text-xs font-extrabold inline-flex items-center gap-1.5 hover:bg-[#FDE047] transition-colors disabled:opacity-60"
+                    className="min-h-[48px] px-4 rounded-xl bg-[#FACC15] text-[#111111] border border-[#111111] text-sm font-extrabold inline-flex items-center gap-1.5 hover:bg-[#FDE047] transition-colors disabled:opacity-60"
                   >
                     <Camera className="w-4 h-4" />
                     Take Live Photo
                   </button>
                   <label
                     htmlFor={photoUploadInputId}
-                    className={`min-h-[44px] px-4 rounded-xl bg-white text-[#111111] border border-black/15 text-xs font-bold inline-flex items-center gap-1.5 hover:bg-black/5 transition-colors cursor-pointer ${
+                    className={`min-h-[48px] px-4 rounded-xl bg-white text-[#111111] border border-black/15 text-sm font-bold inline-flex items-center gap-1.5 hover:bg-black/5 transition-colors cursor-pointer ${
                       loadingPhoto ? 'opacity-60 pointer-events-none' : ''
                     }`}
                   >
@@ -1517,29 +1561,29 @@ export function PetAiScreen({
                 type="button"
                 disabled={loadingPhoto}
                 onClick={() => setCameraOpen(true)}
-                className="min-h-[46px] px-3.5 rounded-xl bg-[#FACC15] text-[#111111] border border-[#111111] text-xs font-extrabold inline-flex items-center gap-1.5 hover:bg-[#FDE047] whitespace-nowrap transition-colors disabled:opacity-60"
+                className="min-h-[48px] px-3.5 rounded-xl bg-[#FACC15] text-[#111111] border border-[#111111] text-sm font-extrabold inline-flex items-center gap-1.5 hover:bg-[#FDE047] whitespace-nowrap transition-colors disabled:opacity-60"
               >
                 <Camera className="w-4 h-4" />
                 {photoPreview ? 'Retake' : 'Take Photo'}
               </button>
               <label
                 htmlFor={photoUploadInputId}
-                className={`min-h-[46px] px-3.5 rounded-xl border border-black/15 bg-white text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-black/5 whitespace-nowrap cursor-pointer ${
+                className={`min-h-[48px] px-3.5 rounded-xl border border-black/15 bg-white text-sm font-semibold inline-flex items-center gap-1.5 hover:bg-black/5 whitespace-nowrap cursor-pointer ${
                   loadingPhoto ? 'opacity-60 pointer-events-none' : ''
                 }`}
               >
-                <Upload className="w-3.5 h-3.5" />
+                <Upload className="w-4 h-4" />
                 {loadingPhoto ? 'Loading...' : 'Upload'}
               </label>
               <button
                 type="button"
                 disabled={!photoPreview || identifying || loadingPhoto}
                 onClick={handleAnalyzePhoto}
-                className="flex-1 min-w-[170px] min-h-[46px] px-4 rounded-xl text-white text-sm font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-50"
+                className="flex-1 min-w-[170px] min-h-[48px] px-4 rounded-xl text-white text-sm font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-50"
                 style={{ backgroundColor: 'var(--species-accent)' }}
               >
-                <Scale className="w-4 h-4" />
-                {identifying ? 'Analyzing Photo...' : identification ? 'Re-Analyze Photo' : 'Identify & Compare Weight'}
+                <Sparkles className="w-4 h-4" />
+                {identifying ? 'Analyzing Photo...' : identification ? 'Re-Check Photo Info' : 'Get General Breed Info'}
               </button>
             </div>
 
@@ -1548,13 +1592,13 @@ export function PetAiScreen({
                 className="rounded-2xl p-3 bg-red-50 border border-red-200 flex items-center justify-between gap-3"
                 role="alert"
               >
-                <p className="text-xs text-red-800 font-semibold">{idError}</p>
+                <p className="text-sm text-red-800 font-semibold">{idError}</p>
                 {photoPreview && (
                   <button
                     type="button"
                     disabled={identifying}
                     onClick={() => void analyzePhotoData(photoPreview, photoMime)}
-                    className="min-h-[40px] px-3.5 rounded-xl bg-red-700 text-white text-xs font-bold shrink-0 hover:bg-red-800 disabled:opacity-60"
+                    className="min-h-[48px] px-3.5 rounded-xl bg-red-700 text-white text-sm font-bold shrink-0 hover:bg-red-800 disabled:opacity-60"
                   >
                     Retry
                   </button>
@@ -1563,21 +1607,21 @@ export function PetAiScreen({
             )}
           </section>
 
-          {/* Identification & Weight Comparison Result */}
+          {/* General Visual Breed Info Result */}
           <section
             className="lg:col-span-7 bg-white rounded-3xl p-5 border space-y-5"
             style={{ borderColor: 'var(--species-border)' }}
           >
             {!identification ? (
-              <div className="py-10 text-center space-y-2">
+              <div className="py-10 text-center space-y-2.5">
                 <Scale className="w-8 h-8 mx-auto text-[var(--species-muted)]" />
-                <h3 className="font-display text-base font-bold text-[var(--species-ink)]">
-                  Baseline Weight Comparison Ready
+                <h3 className="font-display text-lg font-bold text-[var(--species-ink)]">
+                  General Breed Information Helper
                 </h3>
-                <p className="text-xs text-[var(--species-muted)] max-w-md mx-auto leading-relaxed">
-                  Once you analyze a photo, PET411 will identify the likely breed/species, display
-                  the healthy target weight band, compare {pet.name}’s logged weight against it, and
-                  let you save the baseline straight to {pet.name}’s profile.
+                <p className="text-sm text-[var(--species-muted)] max-w-md mx-auto leading-relaxed">
+                  Upload a photo for general breed guesses and care traits. AI photo results can be
+                  wrong and never establish a healthy weight—always weigh {pet.name} on a scale and
+                  ask your veterinarian.
                 </p>
               </div>
             ) : (

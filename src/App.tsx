@@ -19,12 +19,14 @@ import { AdultGateModal, AdultLockedPanel } from './components/AdultGateModal';
 import { AppLockScreen } from './components/AppLockScreen';
 import { AuthGate } from './components/AuthGate';
 import { closeTopmostBottomSheet } from './components/BottomSheet';
+import { DemoWorkspace, type DemoSectionFocus } from './components/DemoWorkspace';
 import { HomeScreen } from './components/HomeScreen';
 import { MobileAuthBridge } from './components/MobileAuthBridge';
 import { Pet411Logo } from './components/Pet411Logo';
 import type { PetAiSubTab } from './components/PetAiScreen';
 import { PetProfileSheet, type PetProfilePrefill } from './components/PetProfileSheet';
 import { PetAvatar, SpeciesEmblem } from './components/SpeciesEmblem';
+import { WeightLogSheet } from './components/WeightLogSheet';
 
 // Lazy-load secondary screens & sheets so the Today screen paints immediately on mobile
 const GroomingScreen = lazy(() =>
@@ -62,7 +64,8 @@ import {
   getSpeciesDisplayName,
   getSpeciesTheme,
 } from './lib/speciesThemes';
-import type { AppTab, Pet, PetPhotoIdentification } from './types/pet411';
+import { clearDemoState } from './lib/demoData';
+import type { AppTab, Pet, PetPhotoIdentification, PetSpecies, WeightUnit } from './types/pet411';
 
 // 5 focused top-level destinations (optimal 48dp+ thumb targets on mobile; Medical groups Medicines & Vet Records)
 interface MobileNavItem {
@@ -95,8 +98,17 @@ export default function App() {
   const [petPrefill, setPetPrefill] = useState<PetProfilePrefill | null>(null);
   const [accountSheetOpen, setAccountSheetOpen] = useState(false);
   const [paymentCoachOpen, setPaymentCoachOpen] = useState(false);
+  const [weightLogOpen, setWeightLogOpen] = useState(false);
   const [exitToastVisible, setExitToastVisible] = useState(false);
   const [appLocked, setAppLocked] = useState(false);
+  const [demoSession, setDemoSession] = useState<{
+    species: PetSpecies;
+    focus: DemoSectionFocus;
+  } | null>(null);
+  const [externalAuthRequest, setExternalAuthRequest] = useState<{
+    mode: 'signin' | 'signup';
+    nonce: number;
+  } | null>(null);
   const lockedCheckedUidRef = useRef<string | null>(null);
   const backgroundedAtRef = useRef<number | null>(null);
 
@@ -138,6 +150,9 @@ export default function App() {
     const currentUid = data.user?.uid ?? null;
     setPinConfigured(currentUid ? hasAdultPin(currentUid) : false);
     if (currentUid) {
+      // Ensure isolated demo session never leaks into a signed-in user's workspace
+      setDemoSession(null);
+      clearDemoState();
       if (lockedCheckedUidRef.current !== currentUid) {
         lockedCheckedUidRef.current = currentUid;
         setAppLocked(isAppLockEnabled(currentUid));
@@ -147,6 +162,16 @@ export default function App() {
       setAppLocked(false);
     }
   }, [data.user]);
+
+  // Prevent URL hash or query parameters from bypassing Adult Mode into medical tabs
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const requestedTab = (params.get('tab') || window.location.hash.replace(/^#\/?/, '')).toLowerCase();
+    if ((requestedTab === 'meds' || requestedTab === 'vet' || requestedTab === 'medical') && !adultUnlocked) {
+      setActiveTab('home');
+    }
+  }, [adultUnlocked]);
 
   // Re-lock PET411 automatically when returning from background after >30 seconds
   useEffect(() => {
@@ -454,14 +479,53 @@ export default function App() {
     );
   }
 
-  // Unauthenticated gate
+  const handleUpdateMeasuredWeight = async (weight: number, unit: WeightUnit) => {
+    const pet = data.activePet;
+    if (!pet) return;
+    await data.savePet(
+      {
+        name: pet.name,
+        species: pet.species,
+        customSpecies: pet.customSpecies,
+        gender: pet.gender ?? 'unspecified',
+        breed: pet.breed,
+        photoUrl: pet.photoUrl,
+        photoLocalId: pet.photoLocalId,
+        birthday: pet.birthday,
+        microchipId: pet.microchipId,
+        weight,
+        weightUnit: unit,
+        notes: pet.notes,
+      },
+      pet.id,
+    );
+  };
+
+  // Unauthenticated gate (Landing + isolated Demo Mode)
   if (!data.user) {
+    if (demoSession) {
+      return (
+        <DemoWorkspace
+          initialSpecies={demoSession.species}
+          initialFocus={demoSession.focus}
+          onExitDemo={() => {
+            setDemoSession(null);
+          }}
+          onOpenSignIn={(mode = 'signin') => {
+            setDemoSession(null);
+            setExternalAuthRequest({ mode, nonce: Date.now() });
+          }}
+        />
+      );
+    }
     return (
       <AuthGate
         onSignIn={data.signInWithGoogle}
         onSignInWithEmail={data.signInWithEmail}
         onSignUpWithEmail={data.signUpWithEmail}
         onResetPassword={data.resetPasswordForEmail}
+        onStartDemo={(species, focus = 'tasks') => setDemoSession({ species, focus })}
+        externalAuthRequest={externalAuthRequest}
         authError={data.authError}
         awaitingBrowserAuth={data.awaitingBrowserAuth}
         onCancelSignIn={data.cancelMobileSignIn}
@@ -855,6 +919,7 @@ export default function App() {
                 hasAdultPin={pinConfigured}
                 onRequestAdultUnlock={requestAdultUnlock}
                 onEditPet={() => openEditPet(data.activePet!)}
+                onOpenWeightLog={() => setWeightLogOpen(true)}
                 onNavigate={handleSelectTab}
                 onOpenAiSection={openAiSection}
                 onMarkDoseGiven={async (med, slot) => {
@@ -893,6 +958,7 @@ export default function App() {
                   pet={adultUnlocked ? data.activePet : { ...data.activePet, notes: '' }}
                   medications={adultUnlocked ? data.medications : []}
                   groomingTasks={data.groomingTasks}
+                  adultMode={adultUnlocked}
                   initialSubTab={aiSubTab}
                   billing={petAiSub.billing}
                   billingLoading={petAiSub.loading}
@@ -910,6 +976,7 @@ export default function App() {
                   onRefreshBilling={petAiSub.refreshStatus}
                   onOpenBillingPortal={petAiSub.openBillingPortal}
                   onOpenPaymentCoach={() => setPaymentCoachOpen(true)}
+                  onOpenWeightLog={() => setWeightLogOpen(true)}
                   onApplyPhotoBaseline={(_, id) => handleApplyPhotoBaseline(data.activePet!, id)}
                 />
               )}
@@ -1116,6 +1183,16 @@ export default function App() {
         onSave={data.savePet}
         onDelete={data.deletePet}
       />
+
+      {data.activePet && (
+        <WeightLogSheet
+          open={weightLogOpen}
+          onClose={() => setWeightLogOpen(false)}
+          pet={data.activePet}
+          scopeId={data.user.uid}
+          onUpdatePetWeight={handleUpdateMeasuredWeight}
+        />
+      )}
 
       <Suspense fallback={null}>
         {accountSheetOpen && (

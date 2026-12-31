@@ -229,10 +229,10 @@ export function MedsScreen({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="font-display text-2xl font-extrabold tracking-tight text-[var(--species-ink)]">
-            Medicines
+            Medicines (Adult-Managed)
           </h1>
-          <p className="text-xs text-[var(--species-muted)] mt-0.5">
-            Adult-only prescriptions, dose times &amp; one-tap log for {pet.name}
+          <p className="text-sm text-[var(--species-muted)] mt-0.5">
+            Record veterinarian-provided instructions and dose reminders for {pet.name}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -254,6 +254,16 @@ export function MedsScreen({
             Add Medicine
           </button>
         </div>
+      </div>
+
+      {/* Explicit Veterinarian-Provided Instructions Notice */}
+      <div
+        role="note"
+        className="rounded-2xl bg-[#FEFCE8] border border-amber-300 px-4 py-3 text-sm text-[#111111] leading-relaxed"
+      >
+        <strong>Veterinarian instructions only:</strong> This adult-only log records prescriptions
+        and reminders exactly as provided by your veterinarian. PET411 does not recommend
+        treatments or calculate medication dosages.
       </div>
 
       {/* Segmented View Toggle */}

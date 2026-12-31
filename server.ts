@@ -1367,6 +1367,7 @@ async function startServer() {
         messages?: Array<{ role: 'user' | 'assistant'; text: string }>;
         question?: string;
         voiceMode?: boolean;
+        adultMode?: boolean;
       };
 
       const question = typeof body.question === 'string' ? body.question.trim() : '';
@@ -1376,17 +1377,29 @@ async function startServer() {
       }
 
       const voiceMode = body.voiceMode !== false;
-      const petContext = buildPetSummary(body.pet || {});
+      const adultMode = body.adultMode === true;
+      const safePetPayload: PetContextPayload = adultMode
+        ? body.pet || {}
+        : {
+            ...(body.pet || {}),
+            notes: '',
+            medications: [],
+          };
+      const petContext = buildPetSummary(safePetPayload);
       const systemInstruction = [
-        'You are PET411 AI, a warm, knowledgeable veterinary wellness, species-specific nutrition, and fitness advisor inside the PET411 app.',
-        'Always tailor your advice specifically to the pet profile provided below (including exotic species like birds, reptiles, fish, rabbits, horses, or custom pets—never assume the pet is a dog or cat unless stated).',
-        'Cover practical health monitoring, safe daily exercise/enrichment, and species-appropriate food/feeding recommendations.',
-        'Respect any listed allergies, sensitivities, or current medications when discussing diet or activity.',
+        'You are PET411 Care Helper, providing general pet-care information inside the PET411 app.',
+        'Always tailor general care information to the pet species provided below (including birds, reptiles, fish, rabbits, horses, or custom pets).',
+        'CRITICAL SAFETY RULES:',
+        '- Provide general everyday pet-care information ONLY (routines, enrichment, general feeding habits, habitat upkeep).',
+        '- NEVER diagnose medical conditions, prescribe treatments, or recommend medication dosages. If asked for a diagnosis or dose, decline clearly and direct the owner to a licensed veterinarian.',
+        adultMode
+          ? '- You may acknowledge that an adult is tracking veterinarian-provided medications, but never advise changing doses or starting/stopping medications.'
+          : '- CHILD-SAFE SUPERVISED MODE IS ACTIVE: Do NOT reference, mention, or discuss prescription medications, dosing, or private veterinary medical records. Keep answers family-friendly and focused on everyday care routines.',
         voiceMode
-          ? 'Your reply will be read aloud AND shown as text. Write in clear, warm, natural conversational sentences (about 3 to 6 short sentences or crisp plain lines). Avoid markdown symbols like **, ##, or tables so it reads cleanly and sounds great when spoken aloud.'
+          ? 'Your reply will be read aloud AND shown as text. Write in clear, warm, natural conversational sentences (about 3 to 5 short sentences). Avoid markdown symbols like **, ##, or tables.'
           : 'Be concise, scannable, and friendly using short headings or crisp bullet points (no markdown tables, no walls of text).',
-        'If the user describes red-flag emergency symptoms (trouble breathing, seizures, collapse, toxin ingestion, severe lethargy, bloating, inability to pass urine/stool), clearly advise immediate emergency veterinary care first.',
-        'Include a brief reminder that this guidance supports everyday care and does not replace an in-person veterinarian diagnosis.',
+        'If the user describes emergency symptoms (trouble breathing, seizures, collapse, toxin ingestion, severe lethargy, bloating, inability to pass urine/stool), immediately advise urgent in-person emergency veterinary care first.',
+        'Keep reminders concise that AI can make mistakes and is not a substitute for a licensed veterinarian.',
         '',
         'CURRENT PET PROFILE:',
         petContext,
@@ -1559,18 +1572,27 @@ async function startServer() {
         pet?: PetContextPayload;
         goal?: string;
         dietaryPreference?: string;
+        adultMode?: boolean;
       };
 
-      const petContext = buildPetSummary(body.pet || {});
+      const adultMode = body.adultMode === true;
+      const safePetPayload: PetContextPayload = adultMode
+        ? body.pet || {}
+        : {
+            ...(body.pet || {}),
+            notes: '',
+            medications: [],
+          };
+      const petContext = buildPetSummary(safePetPayload);
       const goal = typeof body.goal === 'string' && body.goal.trim()
         ? body.goal.trim().slice(0, 120)
-        : 'Balanced everyday health, healthy weight maintenance, and enrichment';
+        : 'Balanced everyday care, activity, and feeding routine';
       const dietPref = typeof body.dietaryPreference === 'string' && body.dietaryPreference.trim()
         ? body.dietaryPreference.trim().slice(0, 120)
         : 'No special dietary preference specified';
 
       const prompt = [
-        'Create a practical, species-accurate Health, Fitness, and Food Recommendation Plan for this pet.',
+        'Create a general, species-appropriate daily feeding, activity, and everyday care guide for this pet.',
         `Primary Goal: ${goal}`,
         `Dietary Notes / Preferences: ${dietPref}`,
         '',
@@ -1583,7 +1605,7 @@ async function startServer() {
         model: 'gemini-helium',
         input: prompt,
         system_instruction:
-          'You are PET411 AI, a veterinary nutrition and species wellness guide. Return strictly valid JSON matching the requested schema. Tailor every food, hydration, exercise/enrichment, and safety watchpoint to the exact species, age, weight, and notes provided.',
+          'You are PET411 Care Guide, providing general pet-care information only. Return strictly valid JSON matching the requested schema. NEVER diagnose medical conditions, recommend treatments, or suggest medication dosages. Clearly state in vetDisclaimer that AI can make mistakes and is general pet-care information only—not for diagnosis, medication dosing, or emergencies.',
         generation_config: { thinking_level: 'low' },
         store: false,
         response_format: {
@@ -1836,15 +1858,15 @@ async function startServer() {
       const cleanBase64 = rawBase64.includes(',') ? rawBase64.split(',')[1] : rawBase64;
       const weightLine =
         typeof body.currentWeight === 'number' && body.currentWeight > 0
-          ? `Recorded current weight for ${body.petName || 'this pet'}: ${body.currentWeight} ${body.currentWeightUnit || 'lb'}. Compare this weight directly against the breed/species healthy adult baseline range and provide weight control advice.`
-          : 'No current weight was recorded yet. Provide the standard healthy adult baseline weight range so the owner can track weight control.';
+          ? `Owner-recorded scale weight for ${body.petName || 'this pet'}: ${body.currentWeight} ${body.currentWeightUnit || 'lb'}. Mention that only a real scale and veterinarian can assess healthy weight.`
+          : 'No scale weight recorded yet. Remind the owner to weigh their pet on a real scale and confirm healthy targets with a veterinarian.';
 
       const promptText = [
-        'Analyze this pet photo to identify the species and likely breed/morph, establish healthy adult baseline weight expectations for weight control, and assess visible body condition.',
+        'Provide general visual species and breed/morph information from this pet photo. IMPORTANT: A photograph CANNOT measure weight or diagnose health. Do NOT claim the photo proves a healthy weight.',
         weightLine,
         'Choose detectedSpecies strictly from: dog, cat, bird, reptile, fish, rabbit, horse, custom.',
         'If detectedSpecies is custom, populate customSpeciesName (e.g. "Guinea Pig", "Ferret"); otherwise leave customSpeciesName as empty string.',
-        'Ensure baselineHealthyWeightMin and baselineHealthyWeightMax are positive numbers in baselineWeightUnit ("lb" or "kg") matching the owner weight unit if provided.',
+        'Provide general breed-reference numbers in baselineHealthyWeightMin and baselineHealthyWeightMax (in "lb" or "kg"), and set visualBodyCondition to "unable_to_assess" unless the framing is unmistakably clear—always stating that hands-on veterinary checks and measured scale weights are required.',
       ].join('\n');
 
       const ai = getAiClient();
@@ -1862,7 +1884,7 @@ async function startServer() {
           },
         ],
         system_instruction:
-          'You are PET411 AI Vision, a veterinary wellness and breed identification specialist. Return strictly valid JSON matching the schema. Be realistic about uncertainty if the photo angle limits visual body condition scoring.',
+          'You are PET411 General Visual Info Helper. Return strictly valid JSON matching the schema. Emphasize that AI photo analysis is general breed/species information only, can be inaccurate, cannot establish healthy weight or diagnose conditions, and is never a substitute for a scale and a veterinarian.',
         generation_config: { thinking_level: 'low' },
         store: false,
         response_format: {

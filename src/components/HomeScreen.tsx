@@ -17,6 +17,7 @@ import {
   Phone,
   Pill,
   Plus,
+  Scale,
   Scissors,
   ShieldAlert,
   ShieldCheck,
@@ -68,6 +69,7 @@ interface HomeScreenProps {
   hasAdultPin: boolean;
   onRequestAdultUnlock: (reason?: string, targetTab?: AppTab) => void;
   onEditPet: () => void;
+  onOpenWeightLog: () => void;
   onNavigate: (tab: AppTab) => void;
   onOpenAiSection: (section: 'plan' | 'photo' | 'videos' | 'chat') => void;
   onMarkDoseGiven: (med: Medication, slot: string) => Promise<void>;
@@ -97,6 +99,8 @@ function TileIcon({ icon, className = 'w-5 h-5' }: { icon: AdaptiveTileIcon; cla
       return <Footprints className={className} />;
     case 'camera':
       return <Camera className={className} />;
+    case 'scale':
+      return <Scale className={className} />;
     case 'video':
       return <Video className={className} />;
     case 'chat':
@@ -129,6 +133,7 @@ export function HomeScreen({
   hasAdultPin,
   onRequestAdultUnlock,
   onEditPet,
+  onOpenWeightLog,
   onNavigate,
   onOpenAiSection,
   onMarkDoseGiven,
@@ -190,9 +195,16 @@ export function HomeScreen({
             done: given,
             urgent: !given && slot !== 'as_needed',
             onComplete: async () => {
+              if (busyKey) return;
               setBusyKey(key);
               try {
                 await onMarkDoseGiven(med, slot);
+              } catch (err) {
+                setActionToast(
+                  err instanceof Error
+                    ? err.message
+                    : 'Could not save dose right now. Check connection and try again.',
+                );
               } finally {
                 setBusyKey(null);
               }
@@ -216,9 +228,16 @@ export function HomeScreen({
           done: doneToday,
           urgent: !doneToday && diff <= 0,
           onComplete: async () => {
+            if (busyKey) return;
             setBusyKey(key);
             try {
               await onCompleteGrooming(task);
+            } catch (err) {
+              setActionToast(
+                err instanceof Error
+                  ? err.message
+                  : 'Could not save task right now. Check connection and try again.',
+              );
             } finally {
               setBusyKey(null);
             }
@@ -228,7 +247,7 @@ export function HomeScreen({
     }
 
     return items.sort((a, b) => Number(a.done) - Number(b.done));
-  }, [adultUnlocked, petMeds, todayLogs, petGrooming, todayIso, onMarkDoseGiven, onCompleteGrooming]);
+  }, [adultUnlocked, petMeds, todayLogs, petGrooming, todayIso, onMarkDoseGiven, onCompleteGrooming, busyKey]);
 
   const totalToday = todayChecklist.length;
   const doneTodayCount = todayChecklist.filter((i) => i.done).length;
@@ -455,17 +474,17 @@ export function HomeScreen({
 
           <div className="p-3.5 rounded-2xl bg-[#FEF9C3]/75 flex flex-col justify-between">
             <div>
-              <dt className="text-xs font-medium text-[#52524B]">Weight</dt>
+              <dt className="text-sm font-medium text-[#52524B]">Measured Weight</dt>
               <dd className="font-mono-num text-base font-extrabold text-[#111111] mt-0.5">
-                {pet.weight > 0 ? `${pet.weight} ${pet.weightUnit}` : 'Add weight'}
+                {pet.weight > 0 ? `${pet.weight} ${pet.weightUnit}` : 'Not recorded'}
               </dd>
             </div>
             <button
               type="button"
-              onClick={() => onOpenAiSection('photo')}
-              className="min-h-[44px] -mx-1 px-1 text-left text-xs font-bold underline text-[#111111] inline-flex items-center"
+              onClick={onOpenWeightLog}
+              className="min-h-[48px] -mx-1 px-1 text-left text-sm font-bold underline text-[#111111] inline-flex items-center"
             >
-              Check healthy range
+              Open Weight Log
             </button>
           </div>
 
@@ -550,30 +569,36 @@ export function HomeScreen({
 
       {/* 2. AUTO-ADAPTIVE SPECIES QUICK-HELPER TILES (Automatically tailored to this pet!) */}
       <section className="space-y-3">
-        <div className="flex items-baseline justify-between gap-2">
-          <h2 className="font-display text-base font-extrabold text-[#111111]">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="font-display text-lg font-extrabold text-[#111111]">
             {speciesLabel} Helpers for {pet.name}
           </h2>
-          <span className="text-xs font-medium text-[#52524B]">
+          <span className="text-sm font-medium text-[#52524B]">
             Adapted for {pet.breed || speciesLabel}
           </span>
         </div>
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           {adaptiveTiles.map((tile) => (
             <button
               key={tile.section}
               type="button"
-              onClick={() => onOpenAiSection(tile.section)}
-              className="text-left p-4 rounded-3xl bg-white border-2 border-[#111111]/12 hover:border-[#111111] transition-all min-h-[112px] flex flex-col justify-between gap-2.5 active:scale-[0.98]"
+              onClick={() => {
+                if (tile.section === 'weight') {
+                  onOpenWeightLog();
+                } else {
+                  onOpenAiSection(tile.section);
+                }
+              }}
+              className="text-left p-4 rounded-3xl bg-white border-2 border-[#111111]/12 hover:border-[#111111] transition-all min-h-[116px] flex flex-col justify-between gap-2.5 active:scale-[0.98]"
             >
-              <div className="w-11 h-11 rounded-2xl bg-[#FACC15] text-[#111111] border border-[#111111]/15 flex items-center justify-center">
+              <div className="w-11 h-11 rounded-2xl bg-[#FACC15] text-[#111111] border border-[#111111]/15 flex items-center justify-center shrink-0">
                 <TileIcon icon={tile.icon} className="w-5 h-5" />
               </div>
               <div className="min-w-0">
-                <p className="font-display text-sm sm:text-base font-extrabold text-[#111111] truncate">
+                <p className="font-display text-base font-extrabold text-[#111111] leading-snug">
                   {tile.title}
                 </p>
-                <p className="text-xs text-[#52524B] mt-0.5 truncate">{tile.subtitle}</p>
+                <p className="text-sm text-[#3F3F46] mt-0.5 leading-snug">{tile.subtitle}</p>
               </div>
             </button>
           ))}

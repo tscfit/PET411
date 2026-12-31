@@ -168,12 +168,13 @@ export function PetAvatar({
   if (resolvedSrc && !imgFailed) {
     return (
       <div
-        className={`${sizeMap[size]} overflow-hidden shrink-0 border border-black/10 bg-white ${className}`}
+        className={`${sizeMap[size]} overflow-hidden shrink-0 border border-black/10 bg-[#FEF9C3] ${className}`}
       >
         <img
           src={resolvedSrc}
           alt={`${pet.name} portrait`}
           referrerPolicy="no-referrer"
+          decoding="async"
           onError={() => setImgFailed(true)}
           className="w-full h-full object-cover"
         />
