@@ -60,7 +60,7 @@ jobs:
         run: |
           if [ -f "public/pet411-icon.jpg" ]; then
             mkdir -p resources
-            python3 -c "from PIL import Image; im=Image.open('public/pet411-icon.jpg').convert('RGBA'); w,h=im.size; m=int(w*0.11); im.crop((m,m,w-m,h-m)).resize((1024,1024)).save('resources/icon.png')" || convert public/pet411-icon.jpg -gravity center -crop 78%x78%+0+0 +repage -resize 1024x1024! resources/icon.png || cp public/pet411-icon.jpg resources/icon.png
+            python3 -c "from PIL import Image; Image.open('public/pet411-icon.jpg').convert('RGBA').resize((1024,1024)).save('resources/icon.png')" || convert public/pet411-icon.jpg -resize 1024x1024! resources/icon.png || cp public/pet411-icon.jpg resources/icon.png
             npx --yes @capacitor/assets generate --android --iconBackgroundColor '#111111' --splashBackgroundColor '#111111'
           fi
 

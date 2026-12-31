@@ -2416,9 +2416,31 @@ async function startServer() {
 
   if (IS_PROD) {
     const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distDir, 'index.html'));
+    const indexHtmlPath = path.join(distDir, 'index.html');
+    const cachedIndexHtml = fs.existsSync(indexHtmlPath)
+      ? fs.readFileSync(indexHtmlPath, 'utf8')
+      : '';
+    const defaultMetaOrigin =
+      'https://ais-pre-au7l6nlon3xzovcmdfs4gz-942030137688.us-east1.run.app';
+
+    app.use(express.static(distDir, { index: false }));
+    app.get('*', (req, res) => {
+      if (!cachedIndexHtml) {
+        res.sendFile(indexHtmlPath);
+        return;
+      }
+      let safeOrigin = defaultMetaOrigin;
+      try {
+        const parsed = new URL(resolveSafeAppOrigin(req));
+        if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+          safeOrigin = parsed.origin;
+        }
+      } catch {
+        safeOrigin = defaultMetaOrigin;
+      }
+      const renderedHtml = cachedIndexHtml.split(defaultMetaOrigin).join(safeOrigin);
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.send(renderedHtml);
     });
   } else {
     const { createServer: createViteServer } = await import('vite');
