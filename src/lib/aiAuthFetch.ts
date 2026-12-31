@@ -21,7 +21,15 @@ export async function authedApiFetch(
     headers.set('Authorization', `Bearer ${idToken}`);
   }
 
-  return fetch(input, {
+  const apiBase = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim().replace(/\/+$/, '') || '';
+  const isCapacitorNative =
+    typeof window !== 'undefined' &&
+    (window.location.protocol === 'capacitor:' ||
+      (window.location.hostname === 'localhost' && window.location.port === ''));
+  const resolvedUrl =
+    input.startsWith('/') && apiBase && isCapacitorNative ? `${apiBase}${input}` : input;
+
+  return fetch(resolvedUrl, {
     ...init,
     headers,
   });

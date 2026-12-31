@@ -813,6 +813,26 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: '12mb' }));
 
+  // Allow requests from installed Capacitor Android/iOS APK origins to /api/* routes
+  app.use('/api', (req, res, next) => {
+    const origin = req.headers.origin;
+    if (
+      origin &&
+      (origin === 'https://localhost' ||
+        origin === 'http://localhost' ||
+        origin === 'capacitor://localhost')
+    ) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Authorization,Content-Type');
+      if (req.method === 'OPTIONS') {
+        res.status(204).end();
+        return;
+      }
+    }
+    next();
+  });
+
   app.get('/api/health', async (_req, res) => {
     const diag = await getStripeDiagnosticSummary(false);
     res.json({
