@@ -40,8 +40,8 @@ jobs:
       - name: Install dependencies
         run: npm install --legacy-peer-deps
 
-      - name: Install Capacitor Android tooling & Back-button plugin
-        run: npm install --legacy-peer-deps @capacitor/cli@^9 @capacitor/android@^9 @capacitor/app@^9
+      - name: Install Capacitor Android tooling, Back-button & Chrome Custom Tabs plugins
+        run: npm install --legacy-peer-deps @capacitor/cli@^9 @capacitor/android@^9 @capacitor/app@^9 @capacitor/browser@^9
 
       - name: Build web bundle
         env:
@@ -104,6 +104,12 @@ jobs:
               xml = xml.replace(
                 "<application",
                 `<application\n        android:networkSecurityConfig="@xml/network_security_config"`
+              );
+            }
+            if (!xml.includes(`android:scheme="pet411"`)) {
+              xml = xml.replace(
+                "</activity>",
+                `            <intent-filter>\n                <action android:name="android.intent.action.VIEW" />\n                <category android:name="android.intent.category.DEFAULT" />\n                <category android:name="android.intent.category.BROWSABLE" />\n                <data android:scheme="pet411" android:host="auth-callback" />\n            </intent-filter>\n        </activity>`
               );
             }
             fs.writeFileSync(manifestPath, xml, "utf8");

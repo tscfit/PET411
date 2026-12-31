@@ -846,6 +846,140 @@ async function startServer() {
     });
   });
 
+  // --- PKCE-Bound Mobile Auth Handoff (for installed Capacitor Android APK) ---
+  interface MobileAuthSession {
+    verifierHash: string;
+    status: 'pending' | 'ready';
+    idToken?: string;
+    accessToken?: string;
+    expiresAt: number;
+  }
+  const MOBILE_AUTH_TTL_MS = 3 * 60 * 1000;
+  const mobileAuthSessions = new Map<string, MobileAuthSession>();
+
+  const pruneMobileAuthSessions = () => {
+    const now = Date.now();
+    for (const [key, session] of mobileAuthSessions.entries()) {
+      if (session.expiresAt <= now) {
+        mobileAuthSessions.delete(key);
+      }
+    }
+    if (mobileAuthSessions.size > 500) {
+      const oldestKeys = Array.from(mobileAuthSessions.keys()).slice(0, mobileAuthSessions.size - 500);
+      for (const key of oldestKeys) mobileAuthSessions.delete(key);
+    }
+  };
+
+  app.post('/api/mobile-auth/start', (req, res) => {
+    pruneMobileAuthSessions();
+    const state = crypto.randomBytes(24).toString('hex');
+    const verifier = crypto.randomBytes(32).toString('hex');
+    const verifierHash = crypto.createHash('sha256').update(verifier).digest('hex');
+
+    mobileAuthSessions.set(state, {
+      verifierHash,
+      status: 'pending',
+      expiresAt: Date.now() + MOBILE_AUTH_TTL_MS,
+    });
+
+    const origin = resolveSafeAppOrigin(req);
+    res.json({
+      state,
+      verifier,
+      authUrl: `${origin}/?mobileAuth=1&state=${encodeURIComponent(state)}`,
+      expiresInMs: MOBILE_AUTH_TTL_MS,
+    });
+  });
+
+  app.post('/api/mobile-auth/complete', async (req, res) => {
+    pruneMobileAuthSessions();
+    const user = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!user) {
+      res.status(401).json({ error: 'Please sign in with Google before returning to the app.' });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      state?: string;
+      idToken?: string;
+      accessToken?: string;
+    };
+    const state = typeof body.state === 'string' ? body.state.trim() : '';
+    const idToken = typeof body.idToken === 'string' ? body.idToken.trim() : '';
+    const accessToken = typeof body.accessToken === 'string' ? body.accessToken.trim() : '';
+
+    if (!/^[a-f0-9]{32,96}$/i.test(state)) {
+      res.status(400).json({ error: 'Invalid sign-in session. Please tap Sign In in PET411 again.' });
+      return;
+    }
+    if (!idToken && !accessToken) {
+      res.status(400).json({ error: 'Missing Google sign-in token. Please try again.' });
+      return;
+    }
+
+    const session = mobileAuthSessions.get(state);
+    if (!session || session.expiresAt <= Date.now()) {
+      mobileAuthSessions.delete(state);
+      res.status(410).json({ error: 'Sign-in link expired. Please return to PET411 and tap Sign In again.' });
+      return;
+    }
+    if (session.status !== 'pending') {
+      res.status(409).json({ error: 'This sign-in session was already used.' });
+      return;
+    }
+
+    session.status = 'ready';
+    session.idToken = idToken;
+    session.accessToken = accessToken;
+    session.expiresAt = Date.now() + MOBILE_AUTH_TTL_MS;
+
+    res.json({
+      ok: true,
+      callbackUrl: `pet411://auth-callback?state=${encodeURIComponent(state)}`,
+    });
+  });
+
+  app.post('/api/mobile-auth/exchange', (req, res) => {
+    pruneMobileAuthSessions();
+    const body = (req.body || {}) as { state?: string; verifier?: string };
+    const state = typeof body.state === 'string' ? body.state.trim() : '';
+    const verifier = typeof body.verifier === 'string' ? body.verifier.trim() : '';
+
+    if (!/^[a-f0-9]{32,96}$/i.test(state) || !/^[a-f0-9]{32,128}$/i.test(verifier)) {
+      res.status(400).json({ error: 'Invalid sign-in session parameters.' });
+      return;
+    }
+
+    const session = mobileAuthSessions.get(state);
+    if (!session || session.expiresAt <= Date.now()) {
+      mobileAuthSessions.delete(state);
+      res.status(410).json({ status: 'expired', error: 'Sign-in session expired. Please tap Continue with Google again.' });
+      return;
+    }
+
+    const incomingHash = crypto.createHash('sha256').update(verifier).digest('hex');
+    const a = Buffer.from(incomingHash, 'hex');
+    const b = Buffer.from(session.verifierHash, 'hex');
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      res.status(403).json({ error: 'Sign-in verification mismatch.' });
+      return;
+    }
+
+    if (session.status !== 'ready') {
+      res.json({ status: 'pending' });
+      return;
+    }
+
+    // Strictly single-use: delete immediately before responding
+    const { idToken, accessToken } = session;
+    mobileAuthSessions.delete(state);
+    res.json({
+      status: 'ready',
+      idToken: idToken || '',
+      accessToken: accessToken || '',
+    });
+  });
+
   // --- Pet AI Billing ($1.99/month + 24-Hour Free Trial on Signup) ---
   app.get('/api/billing/status', async (req, res) => {
     const user = await verifyFirebaseIdToken(req.headers.authorization);

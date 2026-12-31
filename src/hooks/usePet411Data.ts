@@ -1,5 +1,12 @@
-import { useCallback, useEffect, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  GoogleAuthProvider,
+  onAuthStateChanged,
+  signInWithCredential,
+  signInWithPopup,
+  signOut,
+  type User,
+} from 'firebase/auth';
 import {
   collection,
   deleteDoc,
@@ -17,6 +24,16 @@ import {
 import { auth, db, googleProvider, handleFirestoreError, OperationType } from '../firebase';
 import { addDaysToIso, generateSafeId, getTodayIso } from '../lib/dateUtils';
 import { deleteMediaFile } from '../lib/mediaVault';
+import {
+  closeExternalAuthBrowser,
+  exchangeMobileAuthSession,
+  isNativeMobileApp,
+  loadPendingMobileAuth,
+  openExternalAuthBrowser,
+  savePendingMobileAuth,
+  startMobileAuthSession,
+  type PendingMobileAuth,
+} from '../lib/mobileAuth';
 import { syncNativeReminders } from '../lib/notifications';
 import { seedStarterPetsForUser } from '../lib/seedData';
 import {
@@ -57,7 +74,10 @@ export function usePet411Data() {
   const [activePetId, setActivePetId] = useState<string>('');
   const [loadingData, setLoadingData] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [awaitingBrowserAuth, setAwaitingBrowserAuth] = useState(false);
   const [seedingDemo, setSeedingDemo] = useState(false);
+  const pendingAuthRef = useRef<PendingMobileAuth | null>(null);
+  const exchangingRef = useRef(false);
 
   // 1. Auth readiness gate
   useEffect(() => {
@@ -201,8 +221,156 @@ export function usePet411Data() {
     });
   }, [uid, pets, medications, groomingTasks, vetAppointments]);
 
+  const cancelMobileSignIn = useCallback(() => {
+    pendingAuthRef.current = null;
+    savePendingMobileAuth(null);
+    setAwaitingBrowserAuth(false);
+    setAuthError(null);
+  }, []);
+
+  const tryCompletePendingMobileAuth = useCallback(async () => {
+    const pending = pendingAuthRef.current || loadPendingMobileAuth();
+    if (!pending || exchangingRef.current || auth.currentUser) return;
+    pendingAuthRef.current = pending;
+    exchangingRef.current = true;
+    try {
+      const result = await exchangeMobileAuthSession(pending.state, pending.verifier);
+      if (result.status === 'ready') {
+        pendingAuthRef.current = null;
+        savePendingMobileAuth(null);
+        await closeExternalAuthBrowser();
+        const credential = GoogleAuthProvider.credential(
+          result.idToken || null,
+          result.accessToken || null,
+        );
+        await signInWithCredential(auth, credential);
+        setAwaitingBrowserAuth(false);
+        setAuthError(null);
+      } else if (result.status === 'expired') {
+        pendingAuthRef.current = null;
+        savePendingMobileAuth(null);
+        setAwaitingBrowserAuth(false);
+        setAuthError(result.error);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to finish sign-in.';
+      setAuthError(msg);
+      pendingAuthRef.current = null;
+      savePendingMobileAuth(null);
+      setAwaitingBrowserAuth(false);
+    } finally {
+      exchangingRef.current = false;
+    }
+  }, []);
+
+  // Resume/poll PKCE mobile browser auth handoff inside installed Android APK
+  useEffect(() => {
+    if (!isNativeMobileApp() || user) return;
+
+    const existing = loadPendingMobileAuth();
+    if (existing) {
+      pendingAuthRef.current = existing;
+      setAwaitingBrowserAuth(true);
+      void tryCompletePendingMobileAuth();
+    }
+
+    if (!awaitingBrowserAuth && !existing) return;
+
+    const pollTimer = window.setInterval(() => {
+      void tryCompletePendingMobileAuth();
+    }, 2000);
+
+    const onVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        void tryCompletePendingMobileAuth();
+      }
+    };
+    window.addEventListener('focus', onVisibilityOrFocus);
+    document.addEventListener('visibilitychange', onVisibilityOrFocus);
+
+    let removed = false;
+    const pluginRemovers: Array<() => Promise<void> | void> = [];
+    const capWindow = window as unknown as {
+      Capacitor?: {
+        Plugins?: {
+          App?: {
+            addListener?: (
+              event: string,
+              cb: (data: { url?: string; isActive?: boolean }) => void,
+            ) => Promise<{ remove: () => Promise<void> }> | { remove: () => Promise<void> };
+          };
+        };
+      };
+    };
+    const appPlugin = capWindow.Capacitor?.Plugins?.App;
+    if (appPlugin?.addListener) {
+      const wire = async () => {
+        try {
+          const urlHandle = await appPlugin.addListener!('appUrlOpen', (data) => {
+            if (data?.url?.startsWith('pet411://auth-callback')) {
+              void tryCompletePendingMobileAuth();
+            }
+          });
+          if (removed) {
+            void urlHandle?.remove?.();
+          } else if (urlHandle?.remove) {
+            pluginRemovers.push(() => urlHandle.remove());
+          }
+        } catch {
+          // ignore
+        }
+        try {
+          const stateHandle = await appPlugin.addListener!('appStateChange', (data) => {
+            if (data?.isActive) {
+              void tryCompletePendingMobileAuth();
+            }
+          });
+          if (removed) {
+            void stateHandle?.remove?.();
+          } else if (stateHandle?.remove) {
+            pluginRemovers.push(() => stateHandle.remove());
+          }
+        } catch {
+          // ignore
+        }
+      };
+      void wire();
+    }
+
+    return () => {
+      removed = true;
+      window.clearInterval(pollTimer);
+      window.removeEventListener('focus', onVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', onVisibilityOrFocus);
+      for (const remove of pluginRemovers) {
+        void remove();
+      }
+    };
+  }, [awaitingBrowserAuth, user, tryCompletePendingMobileAuth]);
+
   const signInWithGoogle = useCallback(async () => {
     setAuthError(null);
+
+    // Installed Capacitor Android APK: use PKCE-bound Chrome handoff + signInWithCredential
+    // so Google OAuth runs in real Chrome on the authorized web domain (avoids WebView
+    // auth/unauthorized-domain and "The requested action is invalid.").
+    if (isNativeMobileApp()) {
+      try {
+        const session = await startMobileAuthSession();
+        pendingAuthRef.current = session;
+        setAwaitingBrowserAuth(true);
+        await openExternalAuthBrowser(session.authUrl);
+      } catch (error) {
+        setAwaitingBrowserAuth(false);
+        const msg =
+          error instanceof Error
+            ? error.message
+            : 'Unable to open Google sign-in. Check your internet connection and try again.';
+        setAuthError(msg);
+      }
+      return;
+    }
+
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (error) {
@@ -214,8 +382,9 @@ export function usePet411Data() {
   }, []);
 
   const signOutUser = useCallback(async () => {
+    cancelMobileSignIn();
     await signOut(auth);
-  }, []);
+  }, [cancelMobileSignIn]);
 
   const selectActivePet = useCallback(
     async (petId: string) => {
@@ -739,6 +908,7 @@ export function usePet411Data() {
     user,
     authReady,
     authError,
+    awaitingBrowserAuth,
     profile,
     loadingData,
     seedingDemo,
@@ -753,6 +923,7 @@ export function usePet411Data() {
     vetContacts,
     medicalRecords,
     signInWithGoogle,
+    cancelMobileSignIn,
     signOutUser,
     selectActivePet,
     loadStarterDemoPets,

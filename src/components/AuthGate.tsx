@@ -8,11 +8,18 @@ import { SpeciesEmblem } from './SpeciesEmblem';
 interface AuthGateProps {
   onSignIn: () => Promise<void>;
   authError: string | null;
+  awaitingBrowserAuth?: boolean;
+  onCancelSignIn?: () => void;
 }
 
 const PREVIEW_SPECIES: PetSpecies[] = ['dog', 'cat', 'bird', 'reptile', 'rabbit', 'fish', 'horse'];
 
-export function AuthGate({ onSignIn, authError }: AuthGateProps) {
+export function AuthGate({
+  onSignIn,
+  authError,
+  awaitingBrowserAuth = false,
+  onCancelSignIn,
+}: AuthGateProps) {
   const [previewSpecies, setPreviewSpecies] = useState<PetSpecies>('dog');
   const [signingIn, setSigningIn] = useState(false);
 
@@ -37,7 +44,7 @@ export function AuthGate({ onSignIn, authError }: AuthGateProps) {
       }}
     >
       {/* Sleek Jet Black Top Header with Yellow PET411 Logo */}
-      <header className="w-full bg-[#111111] border-b-2 border-[#FACC15]">
+      <header className="w-full bg-[#111111] border-b-2 border-[#FACC15] pt-safe px-safe">
         <div className="max-w-6xl mx-auto px-5 sm:px-8 h-16 flex items-center justify-between gap-4">
           <Pet411Logo variant="dark" size="md" />
           <button
@@ -46,7 +53,7 @@ export function AuthGate({ onSignIn, authError }: AuthGateProps) {
             disabled={signingIn}
             className="min-h-[44px] px-5 py-2 rounded-xl text-sm font-extrabold bg-[#FACC15] text-[#111111] hover:bg-[#FDE047] whitespace-nowrap shrink-0 transition-colors disabled:opacity-60"
           >
-            {signingIn ? 'Signing in...' : 'Sign In'}
+            {signingIn || awaitingBrowserAuth ? 'Signing in...' : 'Sign In'}
           </button>
         </div>
       </header>
@@ -107,9 +114,38 @@ export function AuthGate({ onSignIn, authError }: AuthGateProps) {
               disabled={signingIn}
               className="w-full min-h-[54px] px-6 py-3.5 rounded-2xl bg-[#FACC15] text-[#111111] border-2 border-[#111111] font-extrabold text-base flex items-center justify-center gap-3 hover:bg-[#FDE047] transition-all active:scale-[0.99] disabled:opacity-60"
             >
-              <span>{signingIn ? 'Connecting to your account...' : 'Continue with Google'}</span>
+              <span>
+                {signingIn
+                  ? 'Opening Google sign-in...'
+                  : awaitingBrowserAuth
+                    ? 'Open Google Sign-In Again'
+                    : 'Continue with Google'}
+              </span>
               <ArrowRight className="w-5 h-5" />
             </button>
+            {awaitingBrowserAuth && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="rounded-2xl bg-[#111111] text-white p-4 border-2 border-[#FACC15] space-y-2.5"
+              >
+                <p className="text-xs font-bold text-[#FACC15]">
+                  Finish Google sign-in in your browser
+                </p>
+                <p className="text-xs text-white/85 leading-relaxed">
+                  Complete sign-in in Chrome, then return to PET411 — your pets will open automatically.
+                </p>
+                {onCancelSignIn && (
+                  <button
+                    type="button"
+                    onClick={onCancelSignIn}
+                    className="min-h-[40px] px-3.5 rounded-xl bg-white/12 text-white text-xs font-bold hover:bg-white/20"
+                  >
+                    Cancel
+                  </button>
+                )}
+              </div>
+            )}
             {authError && (
               <p className="text-xs text-red-700 font-semibold" role="alert">
                 {authError}
@@ -204,7 +240,7 @@ export function AuthGate({ onSignIn, authError }: AuthGateProps) {
         </div>
       </main>
 
-      <footer className="w-full border-t border-black/10 bg-[#FEF9C3]/60">
+      <footer className="w-full border-t border-black/10 bg-[#FEF9C3]/60 pb-safe px-safe">
         <div className="max-w-6xl mx-auto px-5 sm:px-8 py-4 text-xs flex flex-wrap items-center justify-between gap-2 text-[#52524B]">
           <span className="font-semibold text-[#111111]">PET411 · Multi-Species Pet Care</span>
           <span>Web &amp; Capacitor Android APK Ready</span>

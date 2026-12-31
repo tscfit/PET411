@@ -19,6 +19,7 @@ import { AdultGateModal, AdultLockedPanel } from './components/AdultGateModal';
 import { AuthGate } from './components/AuthGate';
 import { closeTopmostBottomSheet } from './components/BottomSheet';
 import { HomeScreen } from './components/HomeScreen';
+import { MobileAuthBridge } from './components/MobileAuthBridge';
 import { Pet411Logo } from './components/Pet411Logo';
 import type { PetAiSubTab } from './components/PetAiScreen';
 import { PetProfileSheet, type PetProfilePrefill } from './components/PetProfileSheet';
@@ -352,6 +353,21 @@ export default function App() {
     );
   };
 
+  // Chrome handoff route when the installed Android APK opens ?mobileAuth=1&state=...
+  const mobileAuthState = useMemo(() => {
+    if (typeof window === 'undefined') return '';
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('mobileAuth') === '1') {
+      const state = params.get('state')?.trim() || '';
+      if (/^[a-f0-9]{32,96}$/i.test(state)) return state;
+    }
+    return '';
+  }, []);
+
+  if (mobileAuthState) {
+    return <MobileAuthBridge state={mobileAuthState} />;
+  }
+
   // Boot spinner while checking Firebase Auth state
   if (!data.authReady) {
     return (
@@ -366,7 +382,14 @@ export default function App() {
 
   // Unauthenticated gate
   if (!data.user) {
-    return <AuthGate onSignIn={data.signInWithGoogle} authError={data.authError} />;
+    return (
+      <AuthGate
+        onSignIn={data.signInWithGoogle}
+        authError={data.authError}
+        awaitingBrowserAuth={data.awaitingBrowserAuth}
+        onCancelSignIn={data.cancelMobileSignIn}
+      />
+    );
   }
 
   return (
