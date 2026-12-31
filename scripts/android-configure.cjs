@@ -185,7 +185,7 @@ fs.writeFileSync(
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
-            android:text="Tap to check today's feeding &amp; care"
+            android:text="Tap to check daily feeding &amp; care"
             android:textColor="#F5F5F5"
             android:textSize="11sp"
             android:shadowColor="#CC000000"
@@ -225,7 +225,7 @@ if (fs.existsSync(stringsPath)) {
   if (!stringsXml.includes('pet411_widget_description')) {
     stringsXml = stringsXml.replace(
       '</resources>',
-      `    <string name="pet411_widget_description">Shows your pet's cute photo, next feeding or care task, and opens PET411 in one tap.</string>\n</resources>`,
+      `    <string name="pet411_widget_description">Shows your pet photo, next feeding or care task, and opens PET411 in one tap.</string>\n</resources>`,
     );
     fs.writeFileSync(stringsPath, stringsXml, 'utf8');
   }
