@@ -12,9 +12,17 @@ const javaPkgDir = path.join(androidMain, 'java', 'com', 'pet411', 'app');
 
 fs.mkdirSync(path.join(resDir, 'xml'), { recursive: true });
 fs.mkdirSync(path.join(resDir, 'drawable'), { recursive: true });
+fs.mkdirSync(path.join(resDir, 'drawable-nodpi'), { recursive: true });
 fs.mkdirSync(path.join(resDir, 'layout'), { recursive: true });
 fs.mkdirSync(path.join(resDir, 'values'), { recursive: true });
 fs.mkdirSync(javaPkgDir, { recursive: true });
+
+// Bundle a cute default pet photo for the widget preview & before first sign-in
+const defaultPetPhotoSrc = path.join('src', 'assets', 'images', 'pet_dog_golden_1798691225168.jpg');
+const defaultPetPhotoDst = path.join(resDir, 'drawable-nodpi', 'pet411_widget_default_pet.jpg');
+if (fs.existsSync(defaultPetPhotoSrc)) {
+  fs.copyFileSync(defaultPetPhotoSrc, defaultPetPhotoDst);
+}
 
 // 1. Strict HTTPS-only network_security_config.xml
 fs.writeFileSync(
@@ -31,14 +39,14 @@ fs.writeFileSync(
   'utf8',
 );
 
-// 2. Native Android Home Screen Widget drawables, layout & metadata
+// 2. Cute Photo-First Native Android Home Screen Widget drawables, layout & metadata
 fs.writeFileSync(
-  path.join(resDir, 'drawable', 'pet411_widget_bg.xml'),
+  path.join(resDir, 'drawable', 'pet411_widget_chip_bg.xml'),
   `<?xml version="1.0" encoding="utf-8"?>
 <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
-    <solid android:color="#111111" />
-    <stroke android:width="2dp" android:color="#FACC15" />
-    <corners android:radius="20dp" />
+    <solid android:color="#A8111111" />
+    <stroke android:width="1dp" android:color="#66FFFFFF" />
+    <corners android:radius="999dp" />
 </shape>
 `,
   'utf8',
@@ -49,7 +57,7 @@ fs.writeFileSync(
   `<?xml version="1.0" encoding="utf-8"?>
 <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
     <solid android:color="#FACC15" />
-    <corners android:radius="12dp" />
+    <corners android:radius="999dp" />
 </shape>
 `,
   'utf8',
@@ -58,84 +66,136 @@ fs.writeFileSync(
 fs.writeFileSync(
   path.join(resDir, 'layout', 'pet411_widget.xml'),
   `<?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/pet411_widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/pet411_widget_bg"
-    android:orientation="vertical"
-    android:padding="14dp"
-    android:gravity="center_vertical">
+    android:padding="2dp">
 
+    <!-- Full-bleed cute pet photo background rendered with rounded corners, soft scrim & accent ring -->
+    <ImageView
+        android:id="@+id/pet411_widget_bg_photo"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="fitXY"
+        android:src="@drawable/pet411_widget_default_pet"
+        android:contentDescription="Your pet photo" />
+
+    <!-- Top floating translucent PET411 badge & Open pill (keeps pet's cute face clear in center) -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:layout_gravity="top"
         android:orientation="horizontal"
-        android:gravity="center_vertical">
-
-        <ImageView
-            android:id="@+id/pet411_widget_icon"
-            android:layout_width="34dp"
-            android:layout_height="34dp"
-            android:src="@mipmap/ic_launcher"
-            android:contentDescription="PET411" />
+        android:gravity="center_vertical"
+        android:paddingLeft="12dp"
+        android:paddingRight="12dp"
+        android:paddingTop="10dp">
 
         <LinearLayout
-            android:layout_width="0dp"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:layout_marginStart="10dp"
-            android:orientation="vertical">
+            android:background="@drawable/pet411_widget_chip_bg"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:paddingLeft="6dp"
+            android:paddingRight="10dp"
+            android:paddingTop="4dp"
+            android:paddingBottom="4dp">
+
+            <ImageView
+                android:id="@+id/pet411_widget_icon"
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:src="@mipmap/ic_launcher"
+                android:contentDescription="PET411" />
 
             <TextView
-                android:id="@+id/pet411_widget_title"
-                android:layout_width="match_parent"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="PET411 Pet Care"
-                android:textColor="#FFFFFF"
-                android:textSize="15sp"
-                android:textStyle="bold"
-                android:maxLines="1"
-                android:ellipsize="end" />
-
-            <TextView
-                android:id="@+id/pet411_widget_subtitle"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="Daily feeding, care &amp; reminders"
+                android:layout_marginStart="5dp"
+                android:text="PET411"
                 android:textColor="#FACC15"
-                android:textSize="11sp"
-                android:textStyle="bold"
-                android:maxLines="1"
-                android:ellipsize="end" />
+                android:textSize="10sp"
+                android:textStyle="bold" />
         </LinearLayout>
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="1dp"
+            android:layout_weight="1" />
 
         <TextView
             android:id="@+id/pet411_widget_cta"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:background="@drawable/pet411_widget_pill"
-            android:paddingLeft="12dp"
-            android:paddingRight="12dp"
-            android:paddingTop="6dp"
-            android:paddingBottom="6dp"
+            android:paddingLeft="11dp"
+            android:paddingRight="11dp"
+            android:paddingTop="4dp"
+            android:paddingBottom="4dp"
             android:text="Open"
             android:textColor="#111111"
-            android:textSize="12sp"
+            android:textSize="11sp"
             android:textStyle="bold" />
     </LinearLayout>
 
-    <TextView
-        android:id="@+id/pet411_widget_next"
+    <!-- Bottom pet name & next care caption over soft dark gradient scrim -->
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="10dp"
-        android:text="Tap to check today's feeding &amp; care checklist"
-        android:textColor="#E5E5E5"
-        android:textSize="12sp"
-        android:maxLines="2"
-        android:ellipsize="end" />
-</LinearLayout>
+        android:layout_gravity="bottom"
+        android:orientation="vertical"
+        android:paddingLeft="14dp"
+        android:paddingRight="14dp"
+        android:paddingBottom="12dp">
+
+        <TextView
+            android:id="@+id/pet411_widget_title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="PET411 Pet Care"
+            android:textColor="#FFFFFF"
+            android:textSize="18sp"
+            android:textStyle="bold"
+            android:shadowColor="#CC000000"
+            android:shadowDx="0"
+            android:shadowDy="1"
+            android:shadowRadius="4"
+            android:maxLines="1"
+            android:ellipsize="end" />
+
+        <TextView
+            android:id="@+id/pet411_widget_subtitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Your cute pet companion"
+            android:textColor="#FACC15"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:shadowColor="#CC000000"
+            android:shadowDx="0"
+            android:shadowDy="1"
+            android:shadowRadius="3"
+            android:maxLines="1"
+            android:ellipsize="end" />
+
+        <TextView
+            android:id="@+id/pet411_widget_next"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:text="Tap to check today's feeding &amp; care"
+            android:textColor="#F5F5F5"
+            android:textSize="11sp"
+            android:shadowColor="#CC000000"
+            android:shadowDx="0"
+            android:shadowDy="1"
+            android:shadowRadius="3"
+            android:maxLines="1"
+            android:ellipsize="end" />
+    </LinearLayout>
+</FrameLayout>
 `,
   'utf8',
 );
@@ -146,8 +206,9 @@ fs.writeFileSync(
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:description="@string/pet411_widget_description"
     android:initialLayout="@layout/pet411_widget"
+    android:previewImage="@drawable/pet411_widget_default_pet"
     android:minWidth="250dp"
-    android:minHeight="110dp"
+    android:minHeight="130dp"
     android:targetCellWidth="4"
     android:targetCellHeight="2"
     android:resizeMode="horizontal|vertical"
@@ -164,13 +225,13 @@ if (fs.existsSync(stringsPath)) {
   if (!stringsXml.includes('pet411_widget_description')) {
     stringsXml = stringsXml.replace(
       '</resources>',
-      `    <string name="pet411_widget_description">See your active pet, next feeding or care task, and open PET411 in one tap.</string>\n</resources>`,
+      `    <string name="pet411_widget_description">Shows your pet's cute photo, next feeding or care task, and opens PET411 in one tap.</string>\n</resources>`,
     );
     fs.writeFileSync(stringsPath, stringsXml, 'utf8');
   }
 }
 
-// 3. Native Android AppWidgetProvider + Capacitor bridge plugin + MainActivity registration
+// 3. Native Android AppWidgetProvider (rounded pet photo card + scrim + gender ring) & Capacitor Plugin
 fs.writeFileSync(
   path.join(javaPkgDir, 'Pet411WidgetProvider.java'),
   `package com.pet411.app;
@@ -182,13 +243,26 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.BitmapShader;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.LinearGradient;
+import android.graphics.Matrix;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.graphics.Shader;
 import android.widget.RemoteViews;
+import java.io.File;
 
 public class Pet411WidgetProvider extends AppWidgetProvider {
     public static final String PREFS_NAME = "pet411_widget_prefs";
     public static final String KEY_PET_NAME = "petName";
     public static final String KEY_SUBTITLE = "subtitle";
     public static final String KEY_NEXT_CARE = "nextCare";
+    public static final String KEY_ACCENT_COLOR = "accentColor";
+    public static final String PHOTO_FILE_NAME = "pet411_widget_photo.jpg";
 
     @Override
     public void onUpdate(Context context, AppWidgetManager appWidgetManager, int[] appWidgetIds) {
@@ -208,6 +282,70 @@ public class Pet411WidgetProvider extends AppWidgetProvider {
         }
     }
 
+    private static Bitmap loadPetPhoto(Context context) {
+        File savedPhoto = new File(context.getFilesDir(), PHOTO_FILE_NAME);
+        if (savedPhoto.exists() && savedPhoto.length() > 0) {
+            Bitmap decoded = BitmapFactory.decodeFile(savedPhoto.getAbsolutePath());
+            if (decoded != null) return decoded;
+        }
+        return BitmapFactory.decodeResource(context.getResources(), R.drawable.pet411_widget_default_pet);
+    }
+
+    private static Bitmap renderRoundedPetCard(Bitmap source, int borderColor) {
+        final int outW = 560;
+        final int outH = 300;
+        final float radius = 42f;
+        final float borderStroke = 7f;
+
+        Bitmap output = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(output);
+        RectF cardRect = new RectF(borderStroke / 2f, borderStroke / 2f, outW - borderStroke / 2f, outH - borderStroke / 2f);
+
+        if (source != null && source.getWidth() > 0 && source.getHeight() > 0) {
+            float scale = Math.max((float) outW / source.getWidth(), (float) outH / source.getHeight());
+            float dx = (outW - source.getWidth() * scale) * 0.5f;
+            float dy = (outH - source.getHeight() * scale) * 0.28f;
+
+            Matrix matrix = new Matrix();
+            matrix.setScale(scale, scale);
+            matrix.postTranslate(dx, dy);
+
+            BitmapShader shader = new BitmapShader(source, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+            shader.setLocalMatrix(matrix);
+
+            Paint photoPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            photoPaint.setFilterBitmap(true);
+            photoPaint.setShader(shader);
+            canvas.drawRoundRect(cardRect, radius, radius, photoPaint);
+        } else {
+            Paint fallbackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            fallbackPaint.setColor(Color.parseColor("#18181B"));
+            canvas.drawRoundRect(cardRect, radius, radius, fallbackPaint);
+        }
+
+        // Subtle top vignette + cozy bottom gradient so pet's face stays bright and text stays crisp
+        Paint scrimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        scrimPaint.setShader(new LinearGradient(
+            0f,
+            0f,
+            0f,
+            outH,
+            new int[] { 0x38000000, 0x00000000, 0x1A000000, 0xD4111111 },
+            new float[] { 0f, 0.26f, 0.52f, 1f },
+            Shader.TileMode.CLAMP
+        ));
+        canvas.drawRoundRect(cardRect, radius, radius, scrimPaint);
+
+        // Cute rounded accent border (soft pink for girl, sky blue for boy, warm yellow default)
+        Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        borderPaint.setStyle(Paint.Style.STROKE);
+        borderPaint.setStrokeWidth(borderStroke);
+        borderPaint.setColor(borderColor);
+        canvas.drawRoundRect(cardRect, radius, radius, borderPaint);
+
+        return output;
+    }
+
     private static void updateSingleWidget(
         Context context,
         AppWidgetManager appWidgetManager,
@@ -215,13 +353,26 @@ public class Pet411WidgetProvider extends AppWidgetProvider {
     ) {
         SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         String petName = prefs.getString(KEY_PET_NAME, "PET411 Pet Care");
-        String subtitle = prefs.getString(KEY_SUBTITLE, "Daily feeding, care & reminders");
-        String nextCare = prefs.getString(KEY_NEXT_CARE, "Tap to check today's feeding & care checklist");
+        String subtitle = prefs.getString(KEY_SUBTITLE, "Your cute pet companion");
+        String nextCare = prefs.getString(KEY_NEXT_CARE, "Tap to check today's feeding & care");
+        String accentHex = prefs.getString(KEY_ACCENT_COLOR, "#FACC15");
+
+        int accentColor;
+        try {
+            accentColor = Color.parseColor(accentHex);
+        } catch (IllegalArgumentException ignored) {
+            accentColor = Color.parseColor("#FACC15");
+        }
 
         RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.pet411_widget);
         views.setTextViewText(R.id.pet411_widget_title, petName);
         views.setTextViewText(R.id.pet411_widget_subtitle, subtitle);
+        views.setTextColor(R.id.pet411_widget_subtitle, accentColor);
         views.setTextViewText(R.id.pet411_widget_next, nextCare);
+
+        Bitmap rawPhoto = loadPetPhoto(context);
+        Bitmap styledCard = renderRoundedPetCard(rawPhoto, accentColor);
+        views.setImageViewBitmap(R.id.pet411_widget_bg_photo, styledCard);
 
         Intent launchIntent = new Intent(context, MainActivity.class);
         launchIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
@@ -246,18 +397,25 @@ fs.writeFileSync(
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.util.Base64;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import java.io.File;
+import java.io.FileOutputStream;
 
 @CapacitorPlugin(name = "Pet411Widget")
 public class Pet411WidgetPlugin extends Plugin {
     @PluginMethod
     public void updateWidget(PluginCall call) {
         String petName = call.getString("petName", "PET411 Pet Care");
-        String subtitle = call.getString("subtitle", "Daily feeding, care & reminders");
+        String subtitle = call.getString("subtitle", "Your cute pet companion");
         String nextCare = call.getString("nextCare", "Tap to open PET411");
+        String accentColor = call.getString("accentColor", "#FACC15");
+        String photoBase64 = call.getString("photoBase64", "");
 
         Context context = getContext();
         SharedPreferences prefs = context.getSharedPreferences(
@@ -268,7 +426,24 @@ public class Pet411WidgetPlugin extends Plugin {
             .putString(Pet411WidgetProvider.KEY_PET_NAME, petName)
             .putString(Pet411WidgetProvider.KEY_SUBTITLE, subtitle)
             .putString(Pet411WidgetProvider.KEY_NEXT_CARE, nextCare)
+            .putString(Pet411WidgetProvider.KEY_ACCENT_COLOR, accentColor)
             .apply();
+
+        File photoFile = new File(context.getFilesDir(), Pet411WidgetProvider.PHOTO_FILE_NAME);
+        if (photoBase64 != null && !photoBase64.isEmpty()) {
+            try {
+                byte[] bytes = Base64.decode(photoBase64, Base64.DEFAULT);
+                Bitmap verified = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                if (verified != null) {
+                    try (FileOutputStream fos = new FileOutputStream(photoFile)) {
+                        verified.compress(Bitmap.CompressFormat.JPEG, 86, fos);
+                    }
+                    verified.recycle();
+                }
+            } catch (Exception ignored) {
+                // Keep existing photo if decode fails
+            }
+        }
 
         Pet411WidgetProvider.refreshAllWidgets(context);
         call.resolve();

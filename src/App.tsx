@@ -53,7 +53,7 @@ import { useNetworkStatus } from './hooks/useNetworkStatus';
 import { usePet411Data } from './hooks/usePet411Data';
 import { usePetAiSubscription } from './hooks/usePetAiSubscription';
 import { hasAdultPin } from './lib/adultLock';
-import { syncAndroidHomeWidget } from './lib/androidWidget';
+import { syncAndroidHomeWidgetForPet } from './lib/androidWidget';
 import { isAppLockEnabled } from './lib/appLock';
 import { getPetWallpaperStyle } from './lib/petWallpaper';
 import {
@@ -320,15 +320,15 @@ export default function App() {
     },
   });
 
-  // Keep the native Android Home Screen Widget synced with the active pet & next care item
+  // Keep the native Android Home Screen Widget synced with the active pet's cute photo & next care item
   useEffect(() => {
     const pet = data.activePet;
     if (!pet) {
-      syncAndroidHomeWidget({
-        petName: 'PET411 Pet Care',
-        subtitle: 'Daily feeding, care & reminders',
-        nextCare: 'Tap to add your pet and start daily care tracking',
-      });
+      void syncAndroidHomeWidgetForPet(
+        null,
+        'Daily feeding, care & reminders',
+        'Tap to add your pet and start daily care tracking',
+      );
       return;
     }
     const petTasks = data.groomingTasks
@@ -339,13 +339,15 @@ export default function App() {
     const subtitle = pet.breed ? `${speciesLabel} · ${pet.breed}` : speciesLabel;
     const nextCare = nextTask
       ? `Up next: ${nextTask.title} (${nextTask.nextDueDate})`
-      : `Tap to open ${pet.name}'s Feeding & Meds widget`;
-    syncAndroidHomeWidget({
-      petName: pet.name,
-      subtitle,
-      nextCare,
-    });
-  }, [data.activePet, data.groomingTasks]);
+      : `Tap to open ${pet.name}'s care & feeding schedule`;
+    void syncAndroidHomeWidgetForPet(pet, subtitle, nextCare);
+  }, [
+    data.activePet,
+    data.activePet?.photoLocalId,
+    data.activePet?.photoUrl,
+    data.activePet?.gender,
+    data.groomingTasks,
+  ]);
 
   const openAddPet = (prefill?: PetProfilePrefill) => {
     setEditingPet(null);
