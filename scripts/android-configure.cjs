@@ -861,12 +861,271 @@ public class Pet411PhotoPickerPlugin extends Plugin {
 );
 
 fs.writeFileSync(
+  path.join(javaPkgDir, 'Pet411YouTubePlugin.java'),
+  `package com.pet411.app;
+
+import android.content.Intent;
+import android.net.Uri;
+import com.getcapacitor.JSArray;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+@CapacitorPlugin(name = "Pet411YouTube")
+public class Pet411YouTubePlugin extends Plugin {
+    private static final String DESKTOP_UA =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
+    private static final Pattern VIDEO_ID_PATTERN = Pattern.compile("^[a-zA-Z0-9_-]{11}$");
+    private static final Pattern FALLBACK_RENDERER_PATTERN = Pattern.compile(
+        "\\"videoRenderer\\":\\\\{\\"videoId\\":\\"([a-zA-Z0-9_-]{11})\\"[\\\\s\\\\S]{0,1400}?\\"title\\":\\\\{\\"runs\\":\\\\[\\\\{\\"text\\":\\"([^\\"\\\\\\\\]*(?:\\\\\\\\.[^\\"\\\\\\\\]*)*)\\"\\\\}"
+    );
+
+    @PluginMethod
+    public void searchVideos(PluginCall call) {
+        final String primaryQuery = call.getString("query", "funny cute pet videos for kids");
+        final String fallbackQuery = call.getString("fallbackQuery", "funny cute pet videos for kids");
+        Integer maxObj = call.getInt("maxResults", 6);
+        final int maxResults = Math.max(1, Math.min(8, maxObj != null ? maxObj : 6));
+
+        new Thread(() -> {
+            try {
+                JSArray videos = new JSArray();
+                Set<String> seenIds = new HashSet<>();
+
+                if (primaryQuery != null && !primaryQuery.trim().isEmpty()) {
+                    fetchIntoList(primaryQuery.trim(), maxResults, seenIds, videos);
+                }
+                if (
+                    videos.length() < 3 &&
+                    fallbackQuery != null &&
+                    !fallbackQuery.trim().isEmpty() &&
+                    !fallbackQuery.trim().equalsIgnoreCase(primaryQuery != null ? primaryQuery.trim() : "")
+                ) {
+                    fetchIntoList(fallbackQuery.trim(), maxResults, seenIds, videos);
+                }
+
+                JSObject result = new JSObject();
+                result.put("videos", videos);
+                call.resolve(result);
+            } catch (Exception ex) {
+                call.reject(
+                    ex.getMessage() != null ? ex.getMessage() : "Could not load YouTube videos right now."
+                );
+            }
+        }).start();
+    }
+
+    @PluginMethod
+    public void openVideo(PluginCall call) {
+        String videoId = call.getString("videoId", "");
+        String rawUrl = call.getString("url", "");
+        String safeUrl =
+            videoId != null && VIDEO_ID_PATTERN.matcher(videoId).matches()
+                ? "https://www.youtube.com/watch?v=" + videoId
+                : rawUrl;
+
+        if (safeUrl == null || (!safeUrl.startsWith("https://www.youtube.com/") && !safeUrl.startsWith("https://youtu.be/"))) {
+            call.reject("Invalid YouTube link.");
+            return;
+        }
+
+        try {
+            Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(intent);
+            call.resolve();
+        } catch (Exception ex) {
+            call.reject(ex.getMessage() != null ? ex.getMessage() : "Could not open YouTube.");
+        }
+    }
+
+    private void fetchIntoList(String query, int maxResults, Set<String> seenIds, JSArray out) throws Exception {
+        String encoded = URLEncoder.encode(query, "UTF-8");
+        // sp=EgIQAQ%253D%253D filters YouTube search strictly to videos (no channels/playlists)
+        String searchUrl = "https://www.youtube.com/results?search_query=" + encoded + "&sp=EgIQAQ%253D%253D";
+        String html = httpGet(searchUrl);
+        if (html == null || html.isEmpty()) return;
+
+        int beforeCount = out.length();
+        parseInitialDataJson(html, maxResults, seenIds, out);
+
+        if (out.length() == beforeCount) {
+            parseRegexFallback(html, maxResults, seenIds, out);
+        }
+    }
+
+    private String httpGet(String urlStr) throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+        conn.setRequestMethod("GET");
+        conn.setConnectTimeout(12000);
+        conn.setReadTimeout(12000);
+        conn.setInstanceFollowRedirects(true);
+        conn.setRequestProperty("User-Agent", DESKTOP_UA);
+        conn.setRequestProperty("Accept-Language", "en-US,en;q=0.9");
+        conn.setRequestProperty("Accept", "text/html,application/xhtml+xml");
+
+        int status = conn.getResponseCode();
+        if (status < 200 || status >= 300) {
+            conn.disconnect();
+            return "";
+        }
+
+        StringBuilder sb = new StringBuilder(131072);
+        try (BufferedReader reader = new BufferedReader(
+            new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8)
+        )) {
+            char[] buf = new char[8192];
+            int n;
+            while ((n = reader.read(buf)) != -1) {
+                sb.append(buf, 0, n);
+            }
+        } finally {
+            conn.disconnect();
+        }
+        return sb.toString();
+    }
+
+    private void parseInitialDataJson(String html, int maxResults, Set<String> seenIds, JSArray out) {
+        try {
+            String marker = "var ytInitialData = ";
+            int start = html.indexOf(marker);
+            if (start < 0) return;
+            int jsonStart = start + marker.length();
+            int end = html.indexOf(";</script>", jsonStart);
+            if (end <= jsonStart) return;
+
+            JSONObject root = new JSONObject(html.substring(jsonStart, end));
+            JSONObject contents = root.optJSONObject("contents");
+            if (contents == null) return;
+            JSONObject twoCol = contents.optJSONObject("twoColumnSearchResultsRenderer");
+            if (twoCol == null) return;
+            JSONObject primary = twoCol.optJSONObject("primaryContents");
+            if (primary == null) return;
+            JSONObject sectionList = primary.optJSONObject("sectionListRenderer");
+            if (sectionList == null) return;
+            JSONArray sections = sectionList.optJSONArray("contents");
+            if (sections == null) return;
+
+            for (int s = 0; s < sections.length() && out.length() < maxResults; s++) {
+                JSONObject secObj = sections.optJSONObject(s);
+                if (secObj == null) continue;
+                JSONObject itemSec = secObj.optJSONObject("itemSectionRenderer");
+                if (itemSec == null) continue;
+                JSONArray items = itemSec.optJSONArray("contents");
+                if (items == null) continue;
+
+                for (int i = 0; i < items.length() && out.length() < maxResults; i++) {
+                    JSONObject entry = items.optJSONObject(i);
+                    if (entry == null) continue;
+                    JSONObject vr = entry.optJSONObject("videoRenderer");
+                    if (vr == null) continue;
+
+                    String videoId = vr.optString("videoId", "").trim();
+                    if (!VIDEO_ID_PATTERN.matcher(videoId).matches() || seenIds.contains(videoId)) {
+                        continue;
+                    }
+
+                    // Skip live broadcasts (no lengthText)
+                    JSONObject lengthObj = vr.optJSONObject("lengthText");
+                    String duration = lengthObj != null ? lengthObj.optString("simpleText", "").trim() : "";
+                    if (duration.isEmpty()) continue;
+
+                    String title = extractText(vr.optJSONObject("title"));
+                    if (title.isEmpty()) continue;
+
+                    String channel = extractText(vr.optJSONObject("ownerText"));
+                    if (channel.isEmpty()) {
+                        channel = extractText(vr.optJSONObject("longBylineText"));
+                    }
+                    if (channel.isEmpty()) channel = "YouTube";
+
+                    seenIds.add(videoId);
+                    JSObject videoObj = new JSObject();
+                    videoObj.put("videoId", videoId);
+                    videoObj.put("title", title);
+                    videoObj.put("channel", channel);
+                    videoObj.put("duration", duration);
+                    videoObj.put("url", "https://www.youtube.com/watch?v=" + videoId);
+                    out.put(videoObj);
+                }
+            }
+        } catch (Exception ignored) {
+            // Fall through to regex parser
+        }
+    }
+
+    private String extractText(JSONObject obj) {
+        if (obj == null) return "";
+        String simple = obj.optString("simpleText", "").trim();
+        if (!simple.isEmpty()) return simple;
+        JSONArray runs = obj.optJSONArray("runs");
+        if (runs != null && runs.length() > 0) {
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < runs.length(); i++) {
+                JSONObject run = runs.optJSONObject(i);
+                if (run != null) {
+                    sb.append(run.optString("text", ""));
+                }
+            }
+            return sb.toString().trim();
+        }
+        return "";
+    }
+
+    private void parseRegexFallback(String html, int maxResults, Set<String> seenIds, JSArray out) {
+        Matcher m = FALLBACK_RENDERER_PATTERN.matcher(html);
+        while (m.find() && out.length() < maxResults) {
+            String videoId = m.group(1);
+            String rawTitle = m.group(2);
+            if (videoId == null || rawTitle == null || seenIds.contains(videoId)) continue;
+            String title = unescapeJsonString(rawTitle).trim();
+            if (title.isEmpty()) continue;
+
+            seenIds.add(videoId);
+            JSObject videoObj = new JSObject();
+            videoObj.put("videoId", videoId);
+            videoObj.put("title", title);
+            videoObj.put("channel", "YouTube");
+            videoObj.put("duration", "");
+            videoObj.put("url", "https://www.youtube.com/watch?v=" + videoId);
+            out.put(videoObj);
+        }
+    }
+
+    private String unescapeJsonString(String input) {
+        return input
+            .replace("\\\\u0026", "&")
+            .replace("\\\\u003d", "=")
+            .replace("\\\\\\"", "\\"")
+            .replace("\\\\\\\\", "\\\\");
+    }
+}
+`,
+  'utf8',
+);
+
+fs.writeFileSync(
   path.join(javaPkgDir, 'MainActivity.java'),
   `package com.pet411.app;
 
 import android.graphics.Color;
 import android.os.Bundle;
 import android.view.View;
+import android.webkit.WebSettings;
 import androidx.activity.EdgeToEdge;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
@@ -881,8 +1140,15 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(Pet411WidgetPlugin.class);
         registerPlugin(Pet411BiometricPlugin.class);
         registerPlugin(Pet411PhotoPickerPlugin.class);
+        registerPlugin(Pet411YouTubePlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
+
+        if (this.bridge != null && this.bridge.getWebView() != null) {
+            WebSettings webSettings = this.bridge.getWebView().getSettings();
+            webSettings.setMediaPlaybackRequiresUserGesture(false);
+            webSettings.setDomStorageEnabled(true);
+        }
 
         View decorView = getWindow().getDecorView();
         decorView.setBackgroundColor(Color.parseColor("#111111"));

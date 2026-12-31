@@ -1,6 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { ExternalLink, Play, RefreshCw, Smile, Sparkles } from 'lucide-react';
 import { authedApiFetch } from '../lib/aiAuthFetch';
+import {
+  cleanBreedForSearch,
+  getYouTubeEmbedUrl,
+  isNativeYouTubeAvailable,
+  openYouTubeExternally,
+  searchNativeYouTubeVideos,
+} from '../lib/nativeYouTube';
 import { getSpeciesDisplayName } from '../lib/speciesThemes';
 import type { Pet, PetVideoItem } from '../types/pet411';
 import { BottomSheet } from './BottomSheet';
@@ -14,21 +21,25 @@ const FUNNY_MOODS = [
     id: 'funny',
     label: 'Funny Moments',
     query: 'funny moments and hilarious cute clips for kids',
+    searchTerms: 'funny moments cute clips kids',
   },
   {
     id: 'babies',
     label: 'Cute Babies',
     query: 'adorable baby animals being cute and playful for kids',
+    searchTerms: 'cute baby puppies kittens adorable playful kids',
   },
   {
     id: 'tricks',
     label: 'Silly Tricks',
     query: 'silly tricks zoomies and goofy playtime for kids',
+    searchTerms: 'silly tricks zoomies goofy playtime',
   },
   {
     id: 'laugh',
     label: 'Try Not To Laugh',
     query: 'try not to laugh wholesome family friendly pet compilation',
+    searchTerms: 'try not to laugh funny clean family friendly',
   },
 ] as const;
 
@@ -45,7 +56,27 @@ export function FunnyVideosScreen({ pet }: FunnyVideosScreenProps) {
   const loadFunnyVideos = async (moodQuery: string) => {
     setLoading(true);
     setErrorMsg('');
+    const moodMeta = FUNNY_MOODS.find((m) => m.query === moodQuery) ?? FUNNY_MOODS[0];
+    const cleanBreed = cleanBreedForSearch(pet.breed);
+    const subjectPrimary = cleanBreed
+      ? `${cleanBreed} ${speciesDisplay}`
+      : speciesDisplay;
+
     try {
+      if (isNativeYouTubeAvailable()) {
+        const nativeVideos = await searchNativeYouTubeVideos({
+          query: `funny ${subjectPrimary} ${moodMeta.searchTerms}`,
+          fallbackQuery: `funny ${speciesDisplay} ${moodMeta.searchTerms}`,
+          category: moodMeta.label,
+          summaryFallback: `Fun kid-friendly ${cleanBreed || speciesDisplay} video from YouTube.`,
+          maxResults: 6,
+        });
+        if (nativeVideos.length > 0) {
+          setVideos(nativeVideos);
+          return;
+        }
+      }
+
       const res = await authedApiFetch('/api/pet-videos/funny', {
         method: 'POST',
         body: JSON.stringify({
@@ -53,7 +84,7 @@ export function FunnyVideosScreen({ pet }: FunnyVideosScreenProps) {
             name: pet.name,
             species: pet.species,
             customSpecies: pet.customSpecies,
-            breed: pet.breed,
+            breed: cleanBreed || pet.breed,
           },
           mood: moodQuery,
         }),
@@ -130,10 +161,18 @@ export function FunnyVideosScreen({ pet }: FunnyVideosScreenProps) {
 
       {errorMsg && (
         <div
-          className="rounded-2xl p-4 bg-red-50 border border-red-200 text-xs font-semibold text-red-700"
+          className="rounded-2xl p-4 bg-red-50 border border-red-200 text-xs font-semibold text-red-700 flex items-center justify-between gap-3"
           role="alert"
         >
-          {errorMsg}
+          <span>{errorMsg}</span>
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => void loadFunnyVideos(activeMood)}
+            className="min-h-[38px] px-3.5 rounded-xl bg-red-700 text-white text-xs font-extrabold shrink-0 hover:bg-red-800 disabled:opacity-60"
+          >
+            Retry
+          </button>
         </div>
       )}
 
@@ -177,7 +216,7 @@ export function FunnyVideosScreen({ pet }: FunnyVideosScreenProps) {
                 className="relative aspect-video bg-[#111111] overflow-hidden group text-left"
               >
                 <img
-                  src={`https://img.youtube.com/vi/${video.videoId}/hqdefault.jpg`}
+                  src={`https://i.ytimg.com/vi/${video.videoId}/hqdefault.jpg`}
                   alt={video.title}
                   referrerPolicy="no-referrer"
                   className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform"
@@ -212,15 +251,14 @@ export function FunnyVideosScreen({ pet }: FunnyVideosScreenProps) {
                     <Play className="w-3.5 h-3.5 fill-current" />
                     Watch Now
                   </button>
-                  <a
-                    href={video.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
+                  <button
+                    type="button"
+                    onClick={() => void openYouTubeExternally(video)}
                     className="min-h-[40px] px-3 rounded-xl text-xs font-bold text-[#52524B] hover:text-[#111111] inline-flex items-center gap-1"
                   >
                     YouTube
                     <ExternalLink className="w-3.5 h-3.5" />
-                  </a>
+                  </button>
                 </div>
               </div>
             </article>
@@ -239,28 +277,33 @@ export function FunnyVideosScreen({ pet }: FunnyVideosScreenProps) {
           playingVideo ? (
             <div className="flex items-center justify-between gap-3">
               <p className="text-xs text-[#52524B] truncate">{playingVideo.summary}</p>
-              <a
-                href={playingVideo.url}
-                target="_blank"
-                rel="noopener noreferrer"
+              <button
+                type="button"
+                onClick={() => void openYouTubeExternally(playingVideo)}
                 className="min-h-[44px] px-4 rounded-xl bg-[#111111] text-[#FACC15] text-xs font-extrabold inline-flex items-center gap-1.5 shrink-0"
               >
                 Open in YouTube
                 <ExternalLink className="w-3.5 h-3.5" />
-              </a>
+              </button>
             </div>
           ) : undefined
         }
       >
         {playingVideo?.videoId && (
-          <div className="w-full aspect-video rounded-2xl overflow-hidden bg-black">
-            <iframe
-              src={`https://www.youtube-nocookie.com/embed/${playingVideo.videoId}?rel=0`}
-              title={playingVideo.title}
-              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-              allowFullScreen
-              className="w-full h-full border-0"
-            />
+          <div className="space-y-2.5">
+            <div className="w-full aspect-video rounded-2xl overflow-hidden bg-black">
+              <iframe
+                src={getYouTubeEmbedUrl(playingVideo.videoId)}
+                title={playingVideo.title}
+                referrerPolicy="strict-origin-when-cross-origin"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
+                allowFullScreen
+                className="w-full h-full border-0"
+              />
+            </div>
+            <p className="text-[11px] text-[#52524B] text-center">
+              If a video creator disabled in-app playback, tap <strong className="text-[#111111]">Open in YouTube</strong> below.
+            </p>
           </div>
         )}
       </BottomSheet>

@@ -25,6 +25,13 @@ import {
 import { authedApiFetch } from '../lib/aiAuthFetch';
 import { formatAgeFromBirthday } from '../lib/dateUtils';
 import { isSupportedImageFile, normalizeImageFile } from '../lib/mediaVault';
+import {
+  cleanBreedForSearch,
+  getYouTubeEmbedUrl,
+  isNativeYouTubeAvailable,
+  openYouTubeExternally,
+  searchNativeYouTubeVideos,
+} from '../lib/nativeYouTube';
 import { getSpeciesDisplayName } from '../lib/speciesThemes';
 import type { PetAiBillingStatus } from '../hooks/usePetAiSubscription';
 import type {
@@ -344,7 +351,26 @@ export function PetAiScreen({
     if (aiLockedByBilling) return;
     setLoadingVideos(true);
     setVideoError('');
+    const cleanBreed = cleanBreedForSearch(pet.breed);
+    const subjectPrimary = cleanBreed
+      ? `${cleanBreed} ${speciesDisplay}`
+      : speciesDisplay;
+
     try {
+      if (isNativeYouTubeAvailable()) {
+        const nativeVideos = await searchNativeYouTubeVideos({
+          query: `${subjectPrimary} ${topicQuery} care guide`,
+          fallbackQuery: `${speciesDisplay} ${topicQuery} care guide`,
+          category: 'Care Video',
+          summaryFallback: `Helpful ${cleanBreed || speciesDisplay} care video from YouTube.`,
+          maxResults: 6,
+        });
+        if (nativeVideos.length > 0) {
+          setVideos(nativeVideos);
+          return;
+        }
+      }
+
       const res = await authedApiFetch('/api/pet-ai/videos', {
         method: 'POST',
         body: JSON.stringify({
@@ -1845,17 +1871,16 @@ export function PetAiScreen({
                         Watch Here
                       </button>
                     ) : null}
-                    <a
-                      href={v.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
+                    <button
+                      type="button"
+                      onClick={() => void openYouTubeExternally(v)}
                       className={`${
                         v.videoId ? '' : 'flex-1'
                       } min-h-[42px] px-3.5 rounded-xl border border-black/15 text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:bg-black/5 whitespace-nowrap`}
                     >
                       YouTube
                       <ExternalLink className="w-3.5 h-3.5" />
-                    </a>
+                    </button>
                   </div>
                 </article>
               ))}
@@ -2236,29 +2261,34 @@ export function PetAiScreen({
           playingVideo ? (
             <div className="flex items-center justify-between gap-3">
               <p className="text-xs text-[var(--species-muted)] truncate">{playingVideo.summary}</p>
-              <a
-                href={playingVideo.url}
-                target="_blank"
-                rel="noopener noreferrer"
+              <button
+                type="button"
+                onClick={() => void openYouTubeExternally(playingVideo)}
                 className="min-h-[44px] px-4 rounded-xl text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
                 style={{ backgroundColor: 'var(--species-accent)' }}
               >
                 Open in YouTube
                 <ExternalLink className="w-3.5 h-3.5" />
-              </a>
+              </button>
             </div>
           ) : undefined
         }
       >
         {playingVideo?.videoId && (
-          <div className="w-full aspect-video rounded-2xl overflow-hidden bg-black">
-            <iframe
-              src={`https://www.youtube-nocookie.com/embed/${playingVideo.videoId}?rel=0`}
-              title={playingVideo.title}
-              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-              allowFullScreen
-              className="w-full h-full border-0"
-            />
+          <div className="space-y-2.5">
+            <div className="w-full aspect-video rounded-2xl overflow-hidden bg-black">
+              <iframe
+                src={getYouTubeEmbedUrl(playingVideo.videoId)}
+                title={playingVideo.title}
+                referrerPolicy="strict-origin-when-cross-origin"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
+                allowFullScreen
+                className="w-full h-full border-0"
+              />
+            </div>
+            <p className="text-[11px] text-[var(--species-muted)] text-center">
+              If a video creator disabled in-app playback, tap <strong className="text-[var(--species-ink)]">Open in YouTube</strong> below.
+            </p>
           </div>
         )}
       </BottomSheet>
